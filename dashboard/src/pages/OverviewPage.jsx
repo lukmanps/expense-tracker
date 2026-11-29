@@ -95,8 +95,14 @@ export default function OverviewPage() {
   const accounts = useAdminStore((s) => s.accounts);
   const isAccountsLoaded = useAdminStore((s) => s.isAccountsLoaded);
   const selectedAccountId = useAdminStore((s) => s.selectedAccountId);
+  const selectedSubAccountId = useAdminStore((s) => s.selectedSubAccountId);
+  const setSelectedSubAccount = useAdminStore((s) => s.setSelectedSubAccount);
   const selectedIdx = accounts.findIndex((a) => a.id === selectedAccountId);
   const selectedAccount = selectedIdx >= 0 ? accounts[selectedIdx] : null;
+  const subAccounts = selectedAccount?.accounts || [];
+  const selectedSubAccount = selectedSubAccountId === 'all'
+    ? null
+    : subAccounts.find((a) => a.id === selectedSubAccountId) || null;
   const selectedColor =
     selectedIdx >= 0 ? ACCOUNT_COLORS[selectedIdx % ACCOUNT_COLORS.length] : '#6366f1';
 
@@ -115,19 +121,20 @@ export default function OverviewPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (selectedAccountId) loadData(selectedAccountId);
-  }, [selectedAccountId, filter]);
+    if (selectedAccountId) loadData(selectedAccountId, selectedSubAccountId);
+  }, [selectedAccountId, selectedSubAccountId, filter]);
 
-  async function loadData(userId) {
+  async function loadData(userId, subAccountId) {
     setLoading(true);
     try {
       const params = filterToParams(filter);
+      const accFilter = subAccountId && subAccountId !== 'all' ? subAccountId : undefined;
 
       const [sum, mon, cats, rec] = await Promise.all([
-        adminService.userSummary(userId, params.month, params.startDate, params.endDate),
-        adminService.userMonthly(userId, 12),
-        adminService.userCategoryBreakdown(userId, params.month, params.startDate, params.endDate),
-        adminService.userRecent(userId, 5, params.month, params.startDate, params.endDate, 'expense'),
+        adminService.userSummary(userId, params.month, params.startDate, params.endDate, accFilter),
+        adminService.userMonthly(userId, 12, accFilter),
+        adminService.userCategoryBreakdown(userId, params.month, params.startDate, params.endDate, accFilter),
+        adminService.userRecent(userId, 5, params.month, params.startDate, params.endDate, 'expense', accFilter),
       ]);
 
       setSummary(sum);
@@ -182,7 +189,7 @@ export default function OverviewPage() {
         <StatCard
           label={`Income · ${filter.label}`}
           value={formatINR(monthIncome)}
-          sub={`All time: ${formatINR(selectedAccount.totalIncome ?? 0)}`}
+          sub={`All time: ${formatINR(summary?.totalIncome ?? selectedAccount.totalIncome ?? 0)}`}
           icon={TrendingUp}
           iconBg="bg-emerald-50"
           iconColor="text-emerald-500"
@@ -191,16 +198,16 @@ export default function OverviewPage() {
         <StatCard
           label={`Expenses · ${filter.label}`}
           value={formatINR(monthExpense)}
-          sub={`All time: ${formatINR(selectedAccount.totalExpense ?? 0)}`}
+          sub={`All time: ${formatINR(summary?.totalExpense ?? selectedAccount.totalExpense ?? 0)}`}
           icon={TrendingDown}
           iconBg="bg-red-50"
           iconColor="text-red-500"
           loading={loading}
         />
         <StatCard
-          label="Balance (All Time)"
-          value={formatINR(monthBalance)}
-          sub={`Net this period: ${formatINR(balance)}`}
+          label={selectedSubAccount ? `${selectedSubAccount.name} Balance` : 'Balance (All Accounts)'}
+          value={formatINR(balance)}
+          sub={`Net this period: ${formatINR(monthBalance)}`}
           icon={Wallet}
           iconBg="bg-primary/10"
           iconColor="text-primary"
@@ -368,16 +375,16 @@ export default function OverviewPage() {
       {/* ── Row 3 — Account Details + Recent Transactions ─────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
 
-        {/* Account Details */}
+        {/* Customer & Accounts */}
         <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-gray-100 shadow-sm">
           <div className='w-full flex justify-between items-center mb-3'>
-            <h2 className="text-base font-semibold text-gray-800">Account Details</h2>
+            <h2 className="text-base font-semibold text-gray-800">Customer & Accounts</h2>
 
             <Link
               to={`/accounts/${selectedAccountId}`}
               className="flex items-center justify-center gap-1.5 text-sm font-semibold text-primary hover:underline mt-1"
             >
-              View Full Profile <ArrowRight size={14} />
+              Manage Accounts <ArrowRight size={14} />
             </Link>
           </div>
           {/* Gradient card */}
@@ -400,9 +407,38 @@ export default function OverviewPage() {
                 </div>
               </div>
               <div className="text-2xl font-bold">{formatINR(balance)}</div>
-              <div className="text-white/65 text-xs mt-0.5">All-time balance</div>
+              <div className="text-white/65 text-xs mt-0.5">
+                {selectedSubAccount ? `${selectedSubAccount.name} balance` : `Combined across ${subAccounts.length} accounts`}
+              </div>
             </div>
           </div>
+
+          {/* Sub-accounts quick list */}
+          {subAccounts.length > 0 && (
+            <div className="space-y-1.5 mb-3">
+              {subAccounts.map((acc) => (
+                <button
+                  key={acc.id}
+                  onClick={() => setSelectedSubAccount(selectedSubAccountId === acc.id ? 'all' : acc.id)}
+                  className={cn(
+                    'w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-colors border',
+                    selectedSubAccountId === acc.id
+                      ? 'bg-primary/5 border-primary/30'
+                      : 'bg-gray-50/70 border-transparent hover:bg-gray-100/70'
+                  )}
+                >
+                  <span className="flex items-center gap-2 font-semibold text-gray-700 truncate">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: acc.color || '#6366f1' }} />
+                    <span className="truncate">{acc.name}</span>
+                    <span className="text-[10px] text-gray-400 font-normal capitalize">({acc.type})</span>
+                  </span>
+                  <span className={cn('font-bold tabular-nums', (acc.balance ?? 0) >= 0 ? 'text-gray-900' : 'text-red-500')}>
+                    {formatINR(acc.balance ?? 0)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Stats */}
           <div className="grid grid-cols-2 gap-3 mb-3">

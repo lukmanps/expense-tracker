@@ -30,7 +30,8 @@ export async function toggle(request, reply) {
 }
 
 export async function complete(request, reply) {
-  const transaction = await transactionService.completeBill(request.user.id, request.params.id);
+  const accountId = request.body?.accountId;
+  const transaction = await transactionService.completeBill(request.user.id, request.params.id, accountId);
   return reply.send({ transaction });
 }
 

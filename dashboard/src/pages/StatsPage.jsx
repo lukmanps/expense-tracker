@@ -39,7 +39,10 @@ export default function StatsPage() {
   const { userId } = useParams();
   const getAccount = useAdminStore((s) => s.getAccount);
   const getAccountColor = useAdminStore((s) => s.getAccountColor);
+  const selectedSubAccountId = useAdminStore((s) => s.selectedSubAccountId);
+  const setSelectedSubAccount = useAdminStore((s) => s.setSelectedSubAccount);
   const account = getAccount(userId);
+  const subAccounts = account?.accounts || [];
   const color = getAccountColor(userId);
 
   const [month, setMonth] = useState(getCurrentMonth());
@@ -62,16 +65,17 @@ export default function StatsPage() {
     }),
   ];
 
-  useEffect(() => { loadAll(); }, [userId, month]);
+  useEffect(() => { loadAll(); }, [userId, month, selectedSubAccountId]);
 
   async function loadAll() {
     setLoading(true);
     try {
+      const accFilter = selectedSubAccountId !== 'all' ? selectedSubAccountId : undefined;
       const [mon, cats, wk, top] = await Promise.all([
-        adminService.userMonthly(userId, 12),
-        adminService.userCategoryBreakdown(userId, month === 'all' ? '' : month),
-        adminService.userWeekly(userId),
-        adminService.userTopExpenses(userId, 8, month === 'all' ? '' : month),
+        adminService.userMonthly(userId, 12, accFilter),
+        adminService.userCategoryBreakdown(userId, month === 'all' ? '' : month, undefined, undefined, accFilter),
+        adminService.userWeekly(userId, accFilter),
+        adminService.userTopExpenses(userId, 8, month === 'all' ? '' : month, undefined, undefined, accFilter),
       ]);
       setMonthly(mon);
       setCategories(cats);
@@ -95,14 +99,29 @@ export default function StatsPage() {
             <span className="font-semibold" style={{ color }}>{account?.name}</span> — detailed analytics
           </p>
         </div>
-        <Select value={month} onValueChange={setMonth}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Select period" />
-          </SelectTrigger>
-          <SelectContent>
-            {monthOptions.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <div className="flex items-center gap-2">
+          {subAccounts.length > 0 && (
+            <Select value={selectedSubAccountId} onValueChange={setSelectedSubAccount}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="All Accounts" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Accounts</SelectItem>
+                {subAccounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <Select value={month} onValueChange={setMonth}>
+            <SelectTrigger className="w-[180px]">
+              <SelectValue placeholder="Select period" />
+            </SelectTrigger>
+            <SelectContent>
+              {monthOptions.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       {loading ? (

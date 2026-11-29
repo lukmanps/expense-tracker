@@ -16,6 +16,7 @@ import TransactionsPage from './pages/TransactionsPage.jsx';
 import StatsPage from './pages/StatsPage.jsx';
 import AddTransactionPage from './pages/AddTransactionPage.jsx';
 import CategoriesPage from './pages/CategoriesPage.jsx';
+import AutomatedEntriesPage from './pages/AutomatedEntriesPage.jsx';
 
 function ProtectedRoute({ children }) {
   const { isAuthenticated, isLoading } = useAuthStore();
@@ -40,19 +41,28 @@ function AuthRoute({ children }) {
   return !isAuthenticated ? children : <Navigate to="/" replace />;
 }
 
-// Fetches all accounts once and keeps them in the admin store
+// Fetches all customers (admin) or the signed-in user's own accounts
 function AccountsLoader() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const user = useAuthStore((s) => s.user);
   const setAccounts = useAdminStore((s) => s.setAccounts);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
-    adminService.listUsers()
-      .then((res) => setAccounts(res.users || []))
+    if (!isAuthenticated || !user) return;
+    adminService.loadUsersForSession()
+      .then((users) => setAccounts(users))
       .catch(() => toast.error('Failed to load accounts'));
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user?.id, user?.isAdmin]);
 
   return null;
+}
+
+function CustomersOrMyAccounts() {
+  const user = useAuthStore((s) => s.user);
+  if (!user?.isAdmin && user?.id) {
+    return <Navigate to={`/accounts/${user.id}`} replace />;
+  }
+  return <AccountsPage />;
 }
 
 import { ConfigProvider } from 'antd';
@@ -86,8 +96,9 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<OverviewPage />} />
                 <Route path="/transactions" element={<AddTransactionPage />} />
+                <Route path="/automated-entries" element={<AutomatedEntriesPage />} />
                 <Route path="/categories" element={<CategoriesPage />} />
-                <Route path="/accounts" element={<AccountsPage />} />
+                <Route path="/accounts" element={<CustomersOrMyAccounts />} />
                 <Route path="/accounts/:userId" element={<AccountPage />} />
                 <Route path="/accounts/:userId/expenses" element={<ExpensesPage />} />
                 <Route path="/accounts/:userId/income" element={<IncomePage />} />

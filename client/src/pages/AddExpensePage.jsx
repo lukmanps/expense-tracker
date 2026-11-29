@@ -4,6 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { expenseService } from '../services/expense.service';
 import { categoryService } from '../services/category.service';
+import useAccountStore from '../store/useAccountStore';
 import Button from '../components/ui/Button';
 import CategoryGrid from '../components/ui/CategoryGrid';
 import { format } from 'date-fns';
@@ -13,12 +14,23 @@ export default function AddExpensePage() {
   const [searchParams] = useSearchParams();
   const editId = searchParams.get('edit');
 
+  const accounts = useAccountStore((s) => s.accounts);
+  const fetchAccounts = useAccountStore((s) => s.fetchAccounts);
+  const getDefaultAccountId = useAccountStore((s) => s.getDefaultAccountId);
+
   const [amount, setAmount] = useState('0');
   const [categoryId, setCategoryId] = useState('');
+  const [accountId, setAccountId] = useState(() => getDefaultAccountId());
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [notes, setNotes] = useState('');
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!editId && !accountId && accounts.length > 0) {
+      setAccountId(getDefaultAccountId());
+    }
+  }, [accounts, editId]);
 
   useEffect(() => {
     categoryService.list('expense').then((res) => {
@@ -33,6 +45,7 @@ export default function AddExpensePage() {
         const e = res.expense;
         setAmount(String(e.amount));
         setCategoryId(e.categoryId);
+        if (e.accountId) setAccountId(e.accountId);
         setDate(format(new Date(e.date), 'yyyy-MM-dd'));
         setNotes(e.notes || '');
       });
@@ -55,6 +68,7 @@ export default function AddExpensePage() {
       const data = {
         amount: numAmount,
         categoryId,
+        ...(accountId ? { accountId } : {}),
         date: new Date(date).toISOString(),
         notes: notes || null,
       };
@@ -66,6 +80,7 @@ export default function AddExpensePage() {
         await expenseService.create(data);
         toast.success('Expense added');
       }
+      fetchAccounts();
       navigate(-1);
     } catch (err) {
       toast.error(err.message || 'Failed to save expense');
@@ -110,6 +125,24 @@ export default function AddExpensePage() {
           columns={5}
         />
       </div>
+
+      {/* Account */}
+      {accounts.length > 0 && (
+        <div className="px-5 pb-3">
+          <div className="flex items-center justify-between p-3.5 bg-surface-alt rounded-xl">
+            <span className="text-sm font-medium text-text">Account</span>
+            <select
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              className="bg-transparent text-sm font-semibold text-text text-right outline-none"
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
       {/* Date */}
       <div className="px-5 pb-3">

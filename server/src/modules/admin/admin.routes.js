@@ -11,11 +11,18 @@ export default async function adminRoutes(fastify) {
   fastify.get('/users', adminController.listUsers);
   fastify.get('/users/:userId', adminController.getUser);
 
+  // Per-user accounts
+  fastify.get('/users/:userId/accounts', adminController.userAccounts);
+  fastify.post('/users/:userId/accounts', adminController.createUserAccount);
+  fastify.put('/users/:userId/accounts/:id', adminController.updateUserAccount);
+  fastify.delete('/users/:userId/accounts/:id', adminController.deleteUserAccount);
+
   // Per-user data (read)
   fastify.get('/users/:userId/summary', adminController.userSummary);
   fastify.get('/users/:userId/expenses', adminController.userExpenses);
   fastify.get('/users/:userId/incomes', adminController.userIncomes);
   fastify.get('/users/:userId/transactions', adminController.userTransactions);
+  fastify.get('/users/:userId/transfers', adminController.userTransfers);
   fastify.get('/users/:userId/categories', adminController.userCategoriesList);
 
   // Per-user stats
@@ -39,7 +46,22 @@ export default async function adminRoutes(fastify) {
   fastify.delete('/users/:userId/transactions/:id', adminController.deleteUserTransaction);
   fastify.patch('/users/:userId/transactions/:id/complete', adminController.completeUserTransaction);
 
+  fastify.post('/users/:userId/transfers', adminController.createUserTransfer);
+  fastify.put('/users/:userId/transfers/:id', adminController.updateUserTransfer);
+  fastify.delete('/users/:userId/transfers/:id', adminController.deleteUserTransfer);
+
   fastify.post('/users/:userId/categories', adminController.createUserCategory);
   fastify.put('/users/:userId/categories/:id', adminController.updateUserCategory);
   fastify.delete('/users/:userId/categories/:id', adminController.deleteUserCategory);
+
+  // Per-user automated SMS entries & devices
+  fastify.get('/users/:userId/sms/devices', adminController.userSmsDevices);
+  fastify.post('/users/:userId/sms/devices', adminController.createUserSmsDevice);
+  fastify.post('/users/:userId/sms/devices/:id/regenerate', adminController.regenerateUserSmsDevice);
+  fastify.delete('/users/:userId/sms/devices/:id', adminController.revokeUserSmsDevice);
+
+  fastify.get('/users/:userId/sms/events', adminController.userSmsEvents);
+  fastify.patch('/users/:userId/sms/events/:id', adminController.updateUserSmsEvent);
+  fastify.delete('/users/:userId/sms/events/:id', adminController.deleteUserSmsEvent);
+  fastify.post('/users/:userId/sms/events/:id/accept', adminController.acceptUserSmsEvent);
 }

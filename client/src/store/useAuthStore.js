@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { authService } from '../services/auth.service';
 import api from '../services/api';
+import useAccountStore from './useAccountStore';
 
 const useAuthStore = create((set, get) => ({
   user: null,
@@ -26,6 +27,7 @@ const useAuthStore = create((set, get) => ({
 
   logout: () => {
     api.setToken(null);
+    useAccountStore.getState().reset();
     set({ user: null, token: null, isAuthenticated: false });
   },
 

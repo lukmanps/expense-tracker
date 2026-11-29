@@ -17,12 +17,39 @@ model User {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  accounts     Account[]
   incomes      Income[]
   expenses     Expense[]
   categories   Category[]
   transactions Transaction[]
+  transfers    Transfer[]
+  deviceTokens DeviceToken[]
+  smsEvents    SmsEvent[]
 
   @@map("users")
+}
+
+model Account {
+  id             String   @id @default(uuid())
+  name           String
+  type           String   @default("cash") // "cash" | "bank" | "card" | "wallet" | "savings"
+  last4          String?  @map("last4")
+  initialBalance Float    @default(0) @map("initial_balance")
+  color          String   @default("#6366f1")
+  isDefault      Boolean  @default(false) @map("is_default")
+  userId         String   @map("user_id")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  incomes        Income[]
+  expenses       Expense[]
+  transactions   Transaction[]
+  transfersFrom  Transfer[] @relation("TransferFrom")
+  transfersTo    Transfer[] @relation("TransferTo")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@index([userId, last4])
+  @@map("accounts")
 }
 
 model Category {
@@ -43,34 +70,58 @@ model Category {
 }
 
 model Income {
-  id        String   @id @default(uuid())
-  amount    Float
-  source    String
-  date      DateTime
-  notes     String?
-  userId    String   @map("user_id")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id               String    @id @default(uuid())
+  amount           Float
+  source           String
+  date             DateTime
+  notes            String?
+  sourceChannel    String    @default("manual") @map("source_channel") // "manual" | "sms" | "bill"
+  paymentMethod    String?   @map("payment_method")
+  bank             String?
+  accountLast4     String?   @map("account_last4")
+  reference        String?
+  availableBalance Float?    @map("available_balance")
+  smsEventId       String?   @unique @map("sms_event_id")
+  smsEvent         SmsEvent? @relation(fields: [smsEventId], references: [id], onDelete: SetNull)
+  accountId        String    @map("account_id")
+  account          Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   @@index([userId, date])
+  @@index([userId, accountId, date])
   @@map("incomes")
 }
 
 model Expense {
-  id         String   @id @default(uuid())
-  amount     Float
-  categoryId String   @map("category_id")
-  category   Category @relation(fields: [categoryId], references: [id])
-  date       DateTime
-  notes      String?
-  recurring  Boolean  @default(false)
-  userId     String   @map("user_id")
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  id               String    @id @default(uuid())
+  amount           Float
+  categoryId       String    @map("category_id")
+  category         Category  @relation(fields: [categoryId], references: [id])
+  date             DateTime
+  notes            String?
+  recurring        Boolean   @default(false)
+  source           String    @default("manual") // "manual" | "sms" | "bill"
+  paymentMethod    String?   @map("payment_method")
+  bank             String?
+  accountLast4     String?   @map("account_last4")
+  recipient        String?
+  merchant         String?
+  reference        String?
+  availableBalance Float?    @map("available_balance")
+  smsEventId       String?   @unique @map("sms_event_id")
+  smsEvent         SmsEvent? @relation(fields: [smsEventId], references: [id], onDelete: SetNull)
+  accountId        String    @map("account_id")
+  account          Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   @@index([userId, date])
+  @@index([userId, accountId, date])
   @@index([categoryId])
   @@map("expenses")
 }
@@ -85,6 +136,8 @@ model Transaction {
   dueDate    DateTime? @map("due_date")
   status     String    @default("pending") // "pending" | "completed"
   notes      String?
+  accountId  String?   @map("account_id")
+  account    Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
   userId     String    @map("user_id")
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt  DateTime  @default(now()) @map("created_at")
@@ -92,5 +145,86 @@ model Transaction {
 
   @@index([userId, type])
   @@index([userId, status])
+  @@index([userId, accountId, status])
   @@map("transactions")
+}
+
+model Transfer {
+  id            String   @id @default(uuid())
+  amount        Float
+  date          DateTime
+  notes         String?
+  fromAccountId String   @map("from_account_id")
+  fromAccount   Account  @relation("TransferFrom", fields: [fromAccountId], references: [id], onDelete: Cascade)
+  toAccountId   String   @map("to_account_id")
+  toAccount     Account  @relation("TransferTo", fields: [toAccountId], references: [id], onDelete: Cascade)
+  userId        String   @map("user_id")
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, date])
+  @@index([fromAccountId])
+  @@index([toAccountId])
+  @@map("transfers")
+}
+
+model DeviceToken {
+  id          String     @id @default(uuid())
+  userId      String     @map("user_id")
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  deviceId    String?    @map("device_id")
+  tokenHash   String     @unique @map("token_hash")
+  tokenPrefix String     @map("token_prefix")
+  lastUsedAt  DateTime?  @map("last_used_at")
+  revokedAt   DateTime?  @map("revoked_at")
+  smsEvents   SmsEvent[]
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@index([userId, deviceId])
+  @@map("device_tokens")
+}
+
+model SmsEvent {
+  id                  String       @id @default(uuid())
+  userId              String       @map("user_id")
+  user                User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceTokenId       String?      @map("device_token_id")
+  deviceToken         DeviceToken? @relation(fields: [deviceTokenId], references: [id], onDelete: SetNull)
+  deviceId            String?      @map("device_id")
+  sender              String?
+  source              String       @default("iphone_shortcut")
+  messageFingerprint  String       @map("message_fingerprint")
+  dedupeKey           String       @map("dedupe_key")
+  encryptedRawMessage String?      @map("encrypted_raw_message")
+  receivedAt          DateTime     @default(now()) @map("received_at")
+  bank                String?
+  accountLast4        String?      @map("account_last4")
+  transactionType     String?      @map("transaction_type")
+  amount              Float?
+  currency            String       @default("INR")
+  paymentMethod       String?      @map("payment_method")
+  merchant            String?
+  recipient           String?
+  reference           String?
+  availableBalance    Float?       @map("available_balance")
+  transactionDate     DateTime?    @map("transaction_date")
+  processingStatus    String       @default("pending_review") @map("processing_status") // "parsed" | "accepted" | "duplicate" | "pending_review" | "failed"
+  parsingError        String?      @map("parsing_error")
+  accountId           String?      @map("account_id")
+  categoryId          String?      @map("category_id")
+  notes               String?
+  expense             Expense?
+  income              Income?
+  createdAt           DateTime     @default(now()) @map("created_at")
+  updatedAt           DateTime     @updatedAt @map("updated_at")
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, processingStatus])
+  @@index([userId, messageFingerprint])
+  @@index([userId, bank, accountLast4, reference])
+  @@map("sms_events")
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { Home, BarChart3, Plus, Receipt, User, ArrowDownLeft, ArrowUpRight, X } from 'lucide-react';
+import { Home, BarChart3, Plus, Receipt, User, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, X } from 'lucide-react';
 import useThemeStore from '../../store/useThemeStore';
 
 const navItems = [
@@ -14,6 +14,7 @@ const navItems = [
 const fabActions = [
   { label: 'Expense', icon: ArrowUpRight, path: '/add-expense', color: '#EF4444' },
   { label: 'Income', icon: ArrowDownLeft, path: '/add-income', color: '#22C55E' },
+  { label: 'Transfer', icon: ArrowLeftRight, path: '/add-transfer', color: '#6366F1' },
   { label: 'Bill', icon: Receipt, path: '/add-bill', color: '#C8E972' },
 ];
 

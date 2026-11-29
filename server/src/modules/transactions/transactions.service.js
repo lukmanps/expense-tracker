@@ -1,18 +1,26 @@
 import prisma from '../../db/prisma.js';
+import { resolveAccountId } from '../account/account.service.js';
+
+const TRANSACTION_INCLUDE = {
+  category: true,
+  account: { select: { id: true, name: true, type: true, color: true } },
+};
 
 export async function createTransaction(userId, data) {
+  const accountId = await resolveAccountId(userId, data.accountId);
   return prisma.transaction.create({
-    data: { ...data, userId },
-    include: { category: true },
+    data: { ...data, accountId, userId },
+    include: TRANSACTION_INCLUDE,
   });
 }
 
 export async function getTransactions(userId, query) {
-  const { page, limit, type, status, search, startDate, endDate } = query;
+  const { page, limit, type, status, accountId, search, startDate, endDate } = query;
   const where = { userId };
 
   if (type) where.type = type;
   if (status) where.status = status;
+  if (accountId && accountId !== 'all') where.accountId = accountId;
   if (startDate || endDate) {
     where.dueDate = {};
     if (startDate) where.dueDate.gte = new Date(startDate);
@@ -25,7 +33,7 @@ export async function getTransactions(userId, query) {
   const [items, total] = await Promise.all([
     prisma.transaction.findMany({
       where,
-      include: { category: true },
+      include: TRANSACTION_INCLUDE,
       orderBy: { createdAt: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
@@ -39,7 +47,7 @@ export async function getTransactions(userId, query) {
 export async function getTransactionById(userId, id) {
   const transaction = await prisma.transaction.findFirst({
     where: { id, userId },
-    include: { category: true },
+    include: TRANSACTION_INCLUDE,
   });
   if (!transaction) {
     const error = new Error('Transaction not found');
@@ -56,10 +64,14 @@ export async function updateTransaction(userId, id, data) {
     error.statusCode = 400;
     throw error;
   }
+  const nextData = { ...data };
+  if (data.accountId !== undefined) {
+    nextData.accountId = data.accountId ? await resolveAccountId(userId, data.accountId) : null;
+  }
   return prisma.transaction.update({
     where: { id },
-    data,
-    include: { category: true },
+    data: nextData,
+    include: TRANSACTION_INCLUDE,
   });
 }
 
@@ -69,16 +81,15 @@ export async function toggleStatus(userId, id) {
   return prisma.transaction.update({
     where: { id },
     data: { status: newStatus },
-    include: { category: true },
+    include: TRANSACTION_INCLUDE,
   });
 }
 
 /**
- * Complete a bill: mark as completed AND create the corresponding income/expense entry.
- * - to_pay   → creates an Expense (uses the bill's category if set)
- * - to_receive → creates an Income
+ * Complete a bill: mark as completed AND create the corresponding income/expense entry
+ * inside the bill's account (or the specified account override / default account).
  */
-export async function completeBill(userId, id) {
+export async function completeBill(userId, id, accountIdOverride) {
   const tx = await getTransactionById(userId, id);
 
   if (tx.status === 'completed') {
@@ -87,15 +98,16 @@ export async function completeBill(userId, id) {
     throw error;
   }
 
+  const targetAccountId = await resolveAccountId(userId, accountIdOverride || tx.accountId);
+
   const result = await prisma.$transaction(async (prismaClient) => {
     const updatedTx = await prismaClient.transaction.update({
       where: { id },
-      data: { status: 'completed' },
-      include: { category: true },
+      data: { status: 'completed', accountId: targetAccountId },
+      include: TRANSACTION_INCLUDE,
     });
 
     if (tx.type === 'to_pay') {
-      // Use the bill's category if set, otherwise fall back to "Bills" or "Other"
       let catId = tx.categoryId;
       if (!catId) {
         const fallback = await prismaClient.category.findFirst({
@@ -116,12 +128,11 @@ export async function completeBill(userId, id) {
           categoryId: catId,
           date: new Date(),
           notes: `Bill paid: ${tx.name}`,
+          accountId: targetAccountId,
           userId,
         },
       });
     } else {
-      // to_receive → Income
-      // Use category name as source if available
       const source = tx.category?.name || 'Other Income';
       await prismaClient.income.create({
         data: {
@@ -129,6 +140,7 @@ export async function completeBill(userId, id) {
           source,
           date: new Date(),
           notes: `Bill received: ${tx.name}`,
+          accountId: targetAccountId,
           userId,
         },
       });

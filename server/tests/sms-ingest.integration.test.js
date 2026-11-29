@@ -1,0 +1,485 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { buildApp } from '../src/app.js';
+
+function createInMemoryPrisma() {
+  const store = {
+    users: [],
+    accounts: [],
+    categories: [
+      { id: 'other-default', name: 'Other', icon: 'more-horizontal', color: '#78716C', type: 'expense', isDefault: true, userId: null },
+      { id: 'food-default', name: 'Food', icon: 'utensils', color: '#C8E972', type: 'expense', isDefault: true, userId: null },
+      { id: 'salary-default', name: 'Salary', icon: 'banknote', color: '#22C55E', type: 'income', isDefault: true, userId: null },
+      { id: 'other-income-default', name: 'Other Income', icon: 'plus-circle', color: '#78716C', type: 'income', isDefault: true, userId: null },
+    ],
+    deviceTokens: [],
+    smsEvents: [],
+    expenses: [],
+    incomes: [],
+  };
+
+  function matchWhere(row, where = {}) {
+    return Object.entries(where).every(([k, v]) => {
+      if (v === undefined) return true;
+      if (k === 'OR' && Array.isArray(v)) {
+        return v.some((sub) => matchWhere(row, sub));
+      }
+      if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
+        if ('not' in v) return row[k] !== v.not;
+        if ('in' in v) return v.in.includes(row[k]);
+        if ('contains' in v) {
+          const hay = String(row[k] || '').toLowerCase();
+          return hay.includes(String(v.contains).toLowerCase());
+        }
+      }
+      return row[k] === v;
+    });
+  }
+
+  function hydrateSmsEvent(e) {
+    return {
+      ...e,
+      expense: store.expenses.find((ex) => ex.smsEventId === e.id) || null,
+      income: store.incomes.find((inc) => inc.smsEventId === e.id) || null,
+    };
+  }
+
+  const client = {
+    _store: store,
+    user: {
+      async findUnique({ where }) {
+        return store.users.find((u) => matchWhere(u, where)) || null;
+      },
+    },
+    account: {
+      async findFirst({ where, orderBy }) {
+        let list = store.accounts.filter((a) => matchWhere(a, where));
+        if (orderBy) {
+          list = [...list].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+        }
+        return list[0] || null;
+      },
+      async create({ data }) {
+        const row = { id: crypto.randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...data };
+        store.accounts.push(row);
+        return row;
+      },
+    },
+    category: {
+      async findFirst({ where }) {
+        return store.categories.find((c) => matchWhere(c, where)) || null;
+      },
+      async create({ data }) {
+        const row = { id: crypto.randomUUID(), createdAt: new Date(), ...data };
+        store.categories.push(row);
+        return row;
+      },
+    },
+    deviceToken: {
+      async create({ data }) {
+        const row = {
+          id: crypto.randomUUID(),
+          revokedAt: null,
+          lastUsedAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          ...data,
+        };
+        store.deviceTokens.push(row);
+        return { ...row };
+      },
+      async findMany({ where }) {
+        return store.deviceTokens.filter((d) => matchWhere(d, where)).map((d) => ({ ...d }));
+      },
+      async findFirst({ where }) {
+        return store.deviceTokens.find((d) => matchWhere(d, where)) || null;
+      },
+      async findUnique({ where }) {
+        return store.deviceTokens.find((d) => matchWhere(d, where)) || null;
+      },
+      async update({ where, data }) {
+        const idx = store.deviceTokens.findIndex((d) => d.id === where.id);
+        if (idx === -1) throw new Error('Not found');
+        store.deviceTokens[idx] = { ...store.deviceTokens[idx], ...data, updatedAt: new Date() };
+        return { ...store.deviceTokens[idx] };
+      },
+    },
+    smsEvent: {
+      async findUnique({ where }) {
+        if (where.userId_dedupeKey) {
+          const found = store.smsEvents.find(
+            (e) =>
+              e.userId === where.userId_dedupeKey.userId &&
+              e.dedupeKey === where.userId_dedupeKey.dedupeKey
+          );
+          return found ? hydrateSmsEvent(found) : null;
+        }
+        const found = store.smsEvents.find((e) => matchWhere(e, where));
+        return found ? hydrateSmsEvent(found) : null;
+      },
+      async findFirst({ where }) {
+        const found = store.smsEvents.find((e) => matchWhere(e, where));
+        return found ? hydrateSmsEvent(found) : null;
+      },
+      async findMany({ where, skip = 0, take = 20 }) {
+        const rows = store.smsEvents.filter((e) => matchWhere(e, where)).map(hydrateSmsEvent);
+        return rows.slice(skip, skip + take);
+      },
+      async count({ where }) {
+        return store.smsEvents.filter((e) => matchWhere(e, where)).length;
+      },
+      async create({ data }) {
+        const conflict = store.smsEvents.find(
+          (e) => e.userId === data.userId && e.dedupeKey === data.dedupeKey
+        );
+        if (conflict) {
+          const err = new Error('Unique constraint failed');
+          err.code = 'P2002';
+          throw err;
+        }
+        const row = { id: crypto.randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...data };
+        store.smsEvents.push(row);
+        return hydrateSmsEvent(row);
+      },
+      async update({ where, data }) {
+        const idx = store.smsEvents.findIndex((e) => e.id === where.id);
+        if (idx === -1) throw new Error('Not found');
+        store.smsEvents[idx] = { ...store.smsEvents[idx], ...data, updatedAt: new Date() };
+        return hydrateSmsEvent(store.smsEvents[idx]);
+      },
+      async delete({ where }) {
+        const idx = store.smsEvents.findIndex((e) => e.id === where.id);
+        if (idx === -1) throw new Error('Not found');
+        const [removed] = store.smsEvents.splice(idx, 1);
+        return removed;
+      },
+    },
+    expense: {
+      async create({ data }) {
+        const row = { id: crypto.randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...data };
+        store.expenses.push(row);
+        return row;
+      },
+    },
+    income: {
+      async create({ data }) {
+        const row = { id: crypto.randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...data };
+        store.incomes.push(row);
+        return row;
+      },
+    },
+    async $transaction(cb) {
+      return cb(client);
+    },
+  };
+
+  return client;
+}
+
+async function setupAppAndUsers() {
+  const prismaMock = createInMemoryPrisma();
+  const app = await buildApp({ prismaClient: prismaMock, logger: false });
+
+  const userA = { id: 'user-a', phone: '9000000001', name: 'User A' };
+  const userB = { id: 'user-b', phone: '9000000002', name: 'User B' };
+  prismaMock._store.users.push(userA, userB);
+  prismaMock._store.accounts.push(
+    { id: 'acc-a-fed', userId: userA.id, name: 'A Federal', type: 'bank', last4: '3454', isDefault: true },
+    { id: 'acc-b-fed', userId: userB.id, name: 'B Federal', type: 'bank', last4: '3454', isDefault: true }
+  );
+
+  const jwtA = app.jwt.sign({ id: userA.id, phone: userA.phone });
+  const jwtB = app.jwt.sign({ id: userB.id, phone: userB.phone });
+
+  const devARes = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/devices',
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { name: 'User A iPhone', deviceId: 'iphone-a' },
+  });
+  const devBRes = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/devices',
+    headers: { authorization: `Bearer ${jwtB}` },
+    payload: { name: 'User B iPhone', deviceId: 'iphone-b' },
+  });
+
+  const tokenA = devARes.json().data.token;
+  const deviceAId = devARes.json().data.device.id;
+  const tokenB = devBRes.json().data.token;
+
+  return { app, prismaMock, userA, userB, jwtA, jwtB, tokenA, deviceAId, tokenB };
+}
+
+test('Integration: SMS ingestion stages entry without creating Expense until user accepts (and prevents duplicates)', async () => {
+  const { app, prismaMock, userA, jwtA, tokenA } = await setupAppAndUsers();
+
+  const payload = {
+    message:
+      'Debited Rs 100.00 from a/c X3454 on 22Nov26 21:03 via UPI to ALTHAF M J. Ref 632621380935.Bal Rs 88057.28. Not you?Call 18004251199 -Federal Bank',
+    sender: 'Federal Bank',
+    receivedAt: '2026-11-29T15:30:00+05:30',
+    source: 'iphone_shortcut',
+    deviceId: 'device_123',
+    userId: 'user-b',
+  };
+
+  const res1 = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload,
+  });
+
+  assert.equal(res1.statusCode, 201);
+  const body1 = res1.json();
+  assert.equal(body1.success, true);
+  assert.equal(body1.data.status, 'parsed');
+  assert.equal(body1.data.amount, 100);
+  assert.equal(body1.data.reference, '632621380935');
+  assert.ok(body1.data.eventId);
+
+  // Must NOT auto-create Expense before user acceptance
+  assert.equal(prismaMock._store.smsEvents.length, 1);
+  assert.equal(prismaMock._store.expenses.length, 0);
+
+  // Duplicate submission returns duplicate and does not add another SmsEvent
+  const res2 = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload,
+  });
+
+  assert.equal(res2.statusCode, 200);
+  assert.deepEqual(res2.json(), {
+    success: true,
+    message: 'Duplicate transaction detected',
+    data: { status: 'duplicate' },
+  });
+  assert.equal(prismaMock._store.smsEvents.length, 1);
+  assert.equal(prismaMock._store.expenses.length, 0);
+
+  // User lists, edits, and accepts the staged automated entry
+  const listRes = await app.inject({
+    method: 'GET',
+    url: '/api/v1/sms/events?status=pending',
+    headers: { authorization: `Bearer ${jwtA}` },
+  });
+  assert.equal(listRes.statusCode, 200);
+  assert.equal(listRes.json().data.items.length, 1);
+  const eventId = listRes.json().data.items[0].id;
+
+  const editRes = await app.inject({
+    method: 'PATCH',
+    url: `/api/v1/sms/events/${eventId}`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { amount: 120, categoryId: 'food-default', notes: 'Lunch with Althaf' },
+  });
+  assert.equal(editRes.statusCode, 200);
+  assert.equal(editRes.json().data.event.amount, 120);
+
+  const acceptRes = await app.inject({
+    method: 'POST',
+    url: `/api/v1/sms/events/${eventId}/accept`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: {},
+  });
+  assert.equal(acceptRes.statusCode, 201);
+  assert.equal(prismaMock._store.expenses.length, 1);
+  assert.equal(prismaMock._store.expenses[0].userId, userA.id);
+  assert.equal(prismaMock._store.expenses[0].accountId, 'acc-a-fed');
+  assert.equal(prismaMock._store.expenses[0].categoryId, 'food-default');
+  assert.equal(prismaMock._store.expenses[0].amount, 120);
+  assert.equal(prismaMock._store.expenses[0].notes, 'Lunch with Althaf');
+  assert.equal(prismaMock._store.smsEvents[0].processingStatus, 'accepted');
+
+  // Cannot accept the same entry twice
+  const secondAccept = await app.inject({
+    method: 'POST',
+    url: `/api/v1/sms/events/${eventId}/accept`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: {},
+  });
+  assert.equal(secondAccept.statusCode, 409);
+
+  await app.close();
+});
+
+test('Integration: Accepting credit creates Income; refund/reversal/transfer require debit/credit change; deleting removes entry', async () => {
+  const { app, prismaMock, jwtA, tokenA } = await setupAppAndUsers();
+
+  const creditIngest = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: {
+      message: 'Credited Rs 5000.00 to a/c X3454 on 23Nov26 10:00 via NEFT from ACME. Ref CR1001. Bal Rs 93057.28 -Federal Bank',
+    },
+  });
+  assert.equal(creditIngest.statusCode, 201);
+  assert.equal(prismaMock._store.incomes.length, 0);
+
+  const creditEventId = creditIngest.json().data.eventId;
+  const creditAccept = await app.inject({
+    method: 'POST',
+    url: `/api/v1/sms/events/${creditEventId}/accept`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { categoryId: 'salary-default' },
+  });
+  assert.equal(creditAccept.statusCode, 201);
+  assert.equal(prismaMock._store.incomes.length, 1);
+  assert.equal(prismaMock._store.incomes[0].amount, 5000);
+  assert.equal(prismaMock._store.incomes[0].source, 'Salary');
+
+  // Refund cannot be accepted into Income/Expense without changing type
+  const refundIngest = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: {
+      message: 'Refund of Rs 200.00 credited to a/c X3454 on 24Nov26 12:00 via UPI. Ref RF2001. Bal Rs 93257.28 -Federal Bank',
+    },
+  });
+  const refundEventId = refundIngest.json().data.eventId;
+  const refundAccept = await app.inject({
+    method: 'POST',
+    url: `/api/v1/sms/events/${refundEventId}/accept`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: {},
+  });
+  assert.equal(refundAccept.statusCode, 400);
+  assert.equal(prismaMock._store.incomes.length, 1);
+
+  // User can delete an unwanted automated entry
+  const delRes = await app.inject({
+    method: 'DELETE',
+    url: `/api/v1/sms/events/${refundEventId}`,
+    headers: { authorization: `Bearer ${jwtA}` },
+  });
+  assert.equal(delRes.statusCode, 204);
+  assert.equal(prismaMock._store.smsEvents.some((e) => e.id === refundEventId), false);
+
+  await app.close();
+});
+
+test('Integration: Invalid auth, token revocation, regeneration, and validation errors', async () => {
+  const { app, jwtA, jwtB, tokenA, deviceAId } = await setupAppAndUsers();
+
+  const noAuth = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    payload: { message: 'hello' },
+  });
+  assert.equal(noAuth.statusCode, 401);
+
+  const badAuth = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: 'Bearer xps_sms_invalidtoken' },
+    payload: { message: 'hello' },
+  });
+  assert.equal(badAuth.statusCode, 401);
+
+  const emptyBody = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { message: '   ' },
+  });
+  assert.equal(emptyBody.statusCode, 400);
+
+  const unknownRes = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { message: 'Your OTP is 123456' },
+  });
+  assert.equal(unknownRes.statusCode, 202);
+  assert.equal(unknownRes.json().data.status, 'pending_review');
+
+  const crossRevoke = await app.inject({
+    method: 'DELETE',
+    url: `/api/v1/sms/devices/${deviceAId}`,
+    headers: { authorization: `Bearer ${jwtB}` },
+  });
+  assert.equal(crossRevoke.statusCode, 404);
+
+  const regenRes = await app.inject({
+    method: 'POST',
+    url: `/api/v1/sms/devices/${deviceAId}/regenerate`,
+    headers: { authorization: `Bearer ${jwtA}` },
+  });
+  assert.equal(regenRes.statusCode, 200);
+  const newTokenA = regenRes.json().data.token;
+
+  const oldTokenUse = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { message: 'Your OTP is 654321' },
+  });
+  assert.equal(oldTokenUse.statusCode, 401);
+
+  const revokeRes = await app.inject({
+    method: 'DELETE',
+    url: `/api/v1/sms/devices/${deviceAId}`,
+    headers: { authorization: `Bearer ${jwtA}` },
+  });
+  assert.equal(revokeRes.statusCode, 200);
+
+  const revokedUse = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${newTokenA}` },
+    payload: { message: 'Your OTP is 654321' },
+  });
+  assert.equal(revokedUse.statusCode, 401);
+
+  await app.close();
+});
+
+test('Integration: Multi-user isolation allows identical bank reference across distinct users', async () => {
+  const { app, prismaMock, userA, userB, jwtA, jwtB, tokenA, tokenB } = await setupAppAndUsers();
+
+  const sms =
+    'Debited Rs 500.00 from a/c X3454 on 22Nov26 21:03 via UPI to MERCHANT. Ref SAME12345. Bal Rs 5000.00 -Federal Bank';
+
+  const resA = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { message: sms },
+  });
+  const resB = await app.inject({
+    method: 'POST',
+    url: '/api/v1/sms/ingest',
+    headers: { authorization: `Bearer ${tokenB}` },
+    payload: { message: sms },
+  });
+
+  assert.equal(resA.statusCode, 201);
+  assert.equal(resB.statusCode, 201);
+
+  await app.inject({
+    method: 'POST',
+    url: `/api/v1/sms/events/${resA.json().data.eventId}/accept`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: {},
+  });
+  await app.inject({
+    method: 'POST',
+    url: `/api/v1/sms/events/${resB.json().data.eventId}/accept`,
+    headers: { authorization: `Bearer ${jwtB}` },
+    payload: {},
+  });
+
+  assert.equal(prismaMock._store.expenses.length, 2);
+  assert.equal(prismaMock._store.expenses[0].userId, userA.id);
+  assert.equal(prismaMock._store.expenses[0].accountId, 'acc-a-fed');
+  assert.equal(prismaMock._store.expenses[1].userId, userB.id);
+  assert.equal(prismaMock._store.expenses[1].accountId, 'acc-b-fed');
+
+  await app.close();
+});

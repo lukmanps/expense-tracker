@@ -4,6 +4,8 @@ import { Plus, Search, ArrowLeft, ChevronDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { expenseService } from '../services/expense.service';
 import { categoryService } from '../services/category.service';
+import useAccountStore from '../store/useAccountStore';
+import AccountSelector from '../components/ui/AccountSelector';
 import FilterChips from '../components/ui/FilterChips';
 import EmptyState from '../components/ui/EmptyState';
 import SwipeableRow from '../components/ui/SwipeableRow';
@@ -30,6 +32,8 @@ function getCurrentMonth() {
 
 export default function ExpensesPage() {
   const navigate = useNavigate();
+  const selectedAccountId = useAccountStore((s) => s.selectedAccountId);
+  const fetchAccounts = useAccountStore((s) => s.fetchAccounts);
   const [expenses, setExpenses] = useState([]);
   const [categories, setCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -65,7 +69,7 @@ export default function ExpensesPage() {
 
   useEffect(() => {
     loadExpenses(1, false);
-  }, [selectedCategory, debouncedSearch, selectedMonth]);
+  }, [selectedCategory, debouncedSearch, selectedMonth, selectedAccountId]);
 
   const loadExpenses = async (pageNumber = 1, append = false) => {
     try {
@@ -74,6 +78,7 @@ export default function ExpensesPage() {
 
       const params = { limit: 20, page: pageNumber };
       if (selectedCategory !== 'all') params.categoryId = selectedCategory;
+      if (selectedAccountId && selectedAccountId !== 'all') params.accountId = selectedAccountId;
       if (debouncedSearch) params.search = debouncedSearch;
       if (selectedMonth && selectedMonth !== 'all') params.month = selectedMonth;
       const result = await expenseService.list(params);
@@ -97,6 +102,7 @@ export default function ExpensesPage() {
     try {
       await expenseService.delete(id);
       setExpenses((prev) => prev.filter((e) => e.id !== id));
+      fetchAccounts();
       toast.success('Expense deleted');
     } catch {
       toast.error('Failed to delete');
@@ -165,6 +171,8 @@ export default function ExpensesPage() {
           </div>
         </div>
 
+        <AccountSelector className="mb-3" showManage={false} />
+
         {/* Search */}
         <div className="relative mb-4">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
@@ -232,6 +240,7 @@ export default function ExpensesPage() {
                           <p className="text-sm font-bold text-text truncate tracking-tight opacity-90">{expense.category?.name}</p>
                           <p className="text-[10px] font-medium text-text-muted opacity-40 mt-0.5 truncate">
                             {expense.notes || `${format(new Date(expense.date), 'MMM d')} · ${format(new Date(expense.date), 'h:mm a')}`}
+                            {selectedAccountId === 'all' && expense.account?.name ? ` · ${expense.account.name}` : ''}
                           </p>
                         </div>
                         <p className="text-[14px] font-medium tabular-nums text-text flex-shrink-0">

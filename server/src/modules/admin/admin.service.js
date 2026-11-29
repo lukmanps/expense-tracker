@@ -4,6 +4,8 @@ import { getExpenses, createExpense, updateExpense, deleteExpense } from '../exp
 import { getIncomes, createIncome, updateIncome, deleteIncome } from '../income/income.service.js';
 import { getTransactions, createTransaction, updateTransaction, deleteTransaction, completeBill } from '../transactions/transactions.service.js';
 import { createCategory, updateCategory, deleteCategory } from '../category/category.service.js';
+import { getAccounts, createAccount, updateAccount, deleteAccount } from '../account/account.service.js';
+import { getTransfers, createTransfer, updateTransfer, deleteTransfer } from '../transfer/transfer.service.js';
 
 export async function getAllUsers() {
   const users = await prisma.user.findMany({
@@ -11,22 +13,26 @@ export async function getAllUsers() {
     orderBy: { createdAt: 'asc' },
   });
 
-  // Attach aggregate totals to each user
   const usersWithTotals = await Promise.all(
     users.map(async (user) => {
-      const [incomeAgg, expenseAgg, pendingToPay, pendingToReceive] = await Promise.all([
+      const [accounts, incomeAgg, expenseAgg, pendingToPay, pendingToReceive] = await Promise.all([
+        getAccounts(user.id),
         prisma.income.aggregate({ where: { userId: user.id }, _sum: { amount: true } }),
         prisma.expense.aggregate({ where: { userId: user.id }, _sum: { amount: true } }),
         prisma.transaction.aggregate({ where: { userId: user.id, type: 'to_pay', status: 'pending' }, _sum: { amount: true } }),
         prisma.transaction.aggregate({ where: { userId: user.id, type: 'to_receive', status: 'pending' }, _sum: { amount: true } }),
       ]);
+      const initialBalance = accounts.reduce((sum, a) => sum + (a.initialBalance || 0), 0);
       const totalIncome = incomeAgg._sum.amount || 0;
       const totalExpense = expenseAgg._sum.amount || 0;
       return {
         ...user,
+        accounts,
+        accountCount: accounts.length,
+        initialBalance,
         totalIncome,
         totalExpense,
-        balance: totalIncome - totalExpense,
+        balance: initialBalance + totalIncome - totalExpense,
         pendingToPay: pendingToPay._sum.amount || 0,
         pendingToReceive: pendingToReceive._sum.amount || 0,
       };
@@ -46,17 +52,20 @@ export async function getOverview(month) {
     dateFilter = { date: { gte: new Date(y, m - 1, 1), lte: new Date(y, m, 0, 23, 59, 59) } };
   }
 
-  const [totalIncome, totalExpense, monthIncome, monthExpense] = await Promise.all([
+  const [initialAgg, totalIncome, totalExpense, monthIncome, monthExpense] = await Promise.all([
+    prisma.account.aggregate({ where: { userId: { in: userIds } }, _sum: { initialBalance: true } }),
     prisma.income.aggregate({ where: { userId: { in: userIds } }, _sum: { amount: true } }),
     prisma.expense.aggregate({ where: { userId: { in: userIds } }, _sum: { amount: true } }),
     prisma.income.aggregate({ where: { userId: { in: userIds }, ...dateFilter }, _sum: { amount: true } }),
     prisma.expense.aggregate({ where: { userId: { in: userIds }, ...dateFilter }, _sum: { amount: true } }),
   ]);
 
+  const initialBalance = initialAgg._sum.initialBalance || 0;
+
   return {
     totalIncome: totalIncome._sum.amount || 0,
     totalExpense: totalExpense._sum.amount || 0,
-    balance: (totalIncome._sum.amount || 0) - (totalExpense._sum.amount || 0),
+    balance: initialBalance + (totalIncome._sum.amount || 0) - (totalExpense._sum.amount || 0),
     monthIncome: monthIncome._sum.amount || 0,
     monthExpense: monthExpense._sum.amount || 0,
     monthBalance: (monthIncome._sum.amount || 0) - (monthExpense._sum.amount || 0),
@@ -90,8 +99,23 @@ export async function getOverviewMonthly(numMonths = 6) {
   return Promise.all(queries);
 }
 
-// Re-export read delegates
-export { getDashboardSummary, getMonthlySummary, getCategoryBreakdown, getRecentActivity, getTopExpenses, getWeeklySpending, getExpenses, getIncomes, getTransactions };
+// Re-export read & account delegates
+export {
+  getDashboardSummary,
+  getMonthlySummary,
+  getCategoryBreakdown,
+  getRecentActivity,
+  getTopExpenses,
+  getWeeklySpending,
+  getExpenses,
+  getIncomes,
+  getTransactions,
+  getAccounts,
+  createAccount,
+  updateAccount,
+  deleteAccount,
+  getTransfers,
+};
 
 export async function getUserById(userId) {
   return prisma.user.findUnique({
@@ -153,8 +177,22 @@ export async function adminDeleteTransaction(userId, id) {
   return deleteTransaction(userId, id);
 }
 
-export async function adminCompleteTransaction(userId, id) {
-  return completeBill(userId, id);
+export async function adminCompleteTransaction(userId, id, accountId) {
+  return completeBill(userId, id, accountId);
+}
+
+export async function adminCreateTransfer(userId, data) {
+  return createTransfer(userId, { ...data, date: new Date(data.date) });
+}
+
+export async function adminUpdateTransfer(userId, id, data) {
+  const parsed = { ...data };
+  if (parsed.date) parsed.date = new Date(parsed.date);
+  return updateTransfer(userId, id, parsed);
+}
+
+export async function adminDeleteTransfer(userId, id) {
+  return deleteTransfer(userId, id);
 }
 
 export async function adminCreateCategory(userId, data) {

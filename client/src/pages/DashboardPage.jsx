@@ -3,9 +3,12 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, ArrowDownLeft, ChevronRight, ChevronDown, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import useAuthStore from '../store/useAuthStore';
+import useAccountStore from '../store/useAccountStore';
 import { statsService } from '../services/stats.service';
 import { expenseService } from '../services/expense.service';
 import { incomeService } from '../services/income.service';
+import { transferService } from '../services/transfer.service';
+import AccountSelector from '../components/ui/AccountSelector';
 import Card from '../components/ui/Card';
 import AmountDisplay from '../components/ui/AmountDisplay';
 import FilterChips from '../components/ui/FilterChips';
@@ -18,6 +21,7 @@ const activityFilters = [
   { value: 'all', label: 'All' },
   { value: 'income', label: 'Income' },
   { value: 'expense', label: 'Expense' },
+  { value: 'transfer', label: 'Transfer' },
 ];
 
 function getCurrentMonth() {
@@ -27,6 +31,8 @@ function getCurrentMonth() {
 
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
+  const selectedAccountId = useAccountStore((s) => s.selectedAccountId);
+  const fetchAccounts = useAccountStore((s) => s.fetchAccounts);
   const navigate = useNavigate();
   const [summary, setSummary] = useState(null);
   const [recentActivity, setRecentActivity] = useState([]);
@@ -49,15 +55,15 @@ export default function DashboardPage() {
 
   useEffect(() => {
     setLoading(true);
-    loadData(selectedMonth);
-  }, [selectedMonth]);
+    loadData(selectedMonth, selectedAccountId);
+  }, [selectedMonth, selectedAccountId]);
 
-  const loadData = async (month) => {
+  const loadData = async (month, accountId = selectedAccountId) => {
     const m = month !== undefined ? month : selectedMonth;
     try {
       const [summaryData, activityData] = await Promise.all([
-        statsService.dashboard(m),
-        statsService.recentActivity(50, m),
+        statsService.dashboard(m, accountId),
+        statsService.recentActivity(50, m, accountId),
       ]);
       setSummary(summaryData);
       setRecentActivity(activityData.data);
@@ -81,10 +87,13 @@ export default function DashboardPage() {
         await expenseService.delete(id);
       } else if (type === 'income') {
         await incomeService.delete(id);
+      } else if (type === 'transfer') {
+        await transferService.delete(id);
       }
       
       setRecentActivity((prev) => prev.filter((item) => item.id !== id));
       loadData();
+      fetchAccounts();
       toast.success(`${type.charAt(0).toUpperCase() + type.slice(1)} deleted`);
     } catch (err) {
       toast.error('Failed to delete transaction');
@@ -141,12 +150,17 @@ export default function DashboardPage() {
             </div>
           </div>
 
+          <AccountSelector className="px-4 pb-2 relative z-10" />
+
           {/* Balance */}
           <div className="text-center pt-2 pb-5 px-5 relative z-10">
             <p className="text-sm text-text/60 mb-0.5">{summary?.month || 'This Month'}</p>
             <div className="text-text">
               <AmountDisplay amount={summary?.monthBalance || 0} size="xl" />
             </div>
+            <p className="text-[11px] font-semibold text-text-muted mt-1">
+              Total balance: ₹{(summary?.balance ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </p>
             {summary?.monthBalance > 0 && (
               <div className="inline-flex items-center gap-1.5 mt-3 px-3 py-1 bg-primary/10 backdrop-blur-md rounded-full border border-white/5">
                 <TrendingUp className="w-3 h-3 text-primary" />
@@ -210,7 +224,11 @@ export default function DashboardPage() {
               {filteredActivity.map((item) => {
                 const IconComp = getIcon(item.icon);
                 return (
-                  <SwipeableRow key={item.id} onDelete={() => handleDelete(item.id, item.type)}>
+                  <SwipeableRow
+                    key={item.id}
+                    onDelete={() => handleDelete(item.id, item.type)}
+                    onEdit={item.type === 'transfer' ? () => navigate(`/add-transfer?edit=${item.id}`) : undefined}
+                  >
                     <div className="flex items-center gap-3 py-2.5 group active:bg-surface-alt/15 transition-colors rounded-xl px-1 -mx-1">
                       <div
                         className="w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 shadow-sm"
@@ -220,13 +238,19 @@ export default function DashboardPage() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-bold text-text truncate tracking-tight opacity-90">{item.title}</p>
-                        <p className="text-[10px] font-medium text-text-muted opacity-50 mt-0.5">
+                        <p className="text-[10px] font-medium text-text-muted opacity-50 mt-0.5 truncate">
                           {format(new Date(item.date), 'MMM d')} · {format(new Date(item.date), 'h:mm a')}
+                          {selectedAccountId === 'all' && item.accountName && item.type !== 'transfer' ? ` · ${item.accountName}` : ''}
                         </p>
                       </div>
-                      <p className={`text-[14px] font-medium flex-shrink-0 tabular-nums ${item.amount >= 0 ? 'text-success' : 'text-text'
+                      <p className={`text-[14px] font-medium flex-shrink-0 tabular-nums ${
+                        item.type === 'transfer' && item.direction === 'internal'
+                          ? 'text-primary'
+                          : item.amount >= 0 ? 'text-success' : 'text-text'
                         }`}>
-                        {item.amount >= 0 ? '+' : '-'}₹{Math.abs(item.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {item.type === 'transfer' && item.direction === 'internal'
+                          ? ''
+                          : item.amount >= 0 ? '+' : '-'}₹{Math.abs(item.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       </p>
                     </div>
                   </SwipeableRow>

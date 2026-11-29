@@ -1,12 +1,37 @@
 import * as adminService from './admin.service.js';
+import prisma from '../../db/prisma.js';
 import { z } from 'zod';
+import { createAccountSchema, updateAccountSchema } from '../account/account.schema.js';
+import { createTransferSchema, updateTransferSchema } from '../transfer/transfer.schema.js';
+import {
+  acceptSmsEventSchema,
+  createDeviceTokenSchema,
+  listSmsEventsQuerySchema,
+  updateSmsEventSchema,
+} from '../sms/sms.schema.js';
+import {
+  createDeviceToken,
+  listDeviceTokens,
+  regenerateDeviceToken,
+  revokeDeviceToken,
+} from '../sms/device-token.service.js';
+import {
+  acceptSmsEvent,
+  deleteSmsEvent,
+  listSmsEvents,
+  updateSmsEvent,
+} from '../../services/sms/sms-ingestion.service.js';
 
 const monthQuery = z.object({
   month: z.string().optional(),
   startDate: z.string().optional(),
-  endDate: z.string().optional()
+  endDate: z.string().optional(),
+  accountId: z.string().optional(),
 });
-const numMonthsQuery = z.object({ months: z.coerce.number().int().min(1).max(12).default(6) });
+const numMonthsQuery = z.object({
+  months: z.coerce.number().int().min(1).max(12).default(6),
+  accountId: z.string().optional(),
+});
 const paginationQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -15,6 +40,7 @@ const paginationQuery = z.object({
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   categoryId: z.string().optional(),
+  accountId: z.string().optional(),
   source: z.string().optional(),
   type: z.string().optional(),
   status: z.string().optional(),
@@ -24,6 +50,7 @@ const paginationQuery = z.object({
 const createExpenseSchema = z.object({
   amount: z.number().positive(),
   categoryId: z.string().min(1),
+  accountId: z.string().min(1).optional(),
   date: z.string(),
   notes: z.string().max(500).optional().nullable(),
   recurring: z.boolean().optional().default(false),
@@ -32,6 +59,7 @@ const createExpenseSchema = z.object({
 const createIncomeSchema = z.object({
   amount: z.number().positive(),
   source: z.string().min(1).max(100),
+  accountId: z.string().min(1).optional(),
   date: z.string(),
   notes: z.string().max(500).optional().nullable(),
 });
@@ -43,6 +71,7 @@ const createTransactionSchema = z.object({
   dueDate: z.string().optional().nullable(),
   notes: z.string().max(500).optional().nullable(),
   categoryId: z.string().optional().nullable(),
+  accountId: z.string().optional().nullable(),
 });
 
 const createCategorySchema = z.object({
@@ -63,6 +92,28 @@ export async function getUser(request, reply) {
   return reply.send({ user });
 }
 
+export async function userAccounts(request, reply) {
+  const accounts = await adminService.getAccounts(request.params.userId);
+  return reply.send({ accounts });
+}
+
+export async function createUserAccount(request, reply) {
+  const data = createAccountSchema.parse(request.body);
+  const account = await adminService.createAccount(request.params.userId, data);
+  return reply.code(201).send({ account });
+}
+
+export async function updateUserAccount(request, reply) {
+  const data = updateAccountSchema.parse(request.body);
+  const account = await adminService.updateAccount(request.params.userId, request.params.id, data);
+  return reply.send({ account });
+}
+
+export async function deleteUserAccount(request, reply) {
+  await adminService.deleteAccount(request.params.userId, request.params.id);
+  return reply.code(204).send();
+}
+
 export async function overview(request, reply) {
   const { month } = monthQuery.parse(request.query);
   const data = await adminService.getOverview(month);
@@ -76,8 +127,8 @@ export async function overviewMonthly(request, reply) {
 }
 
 export async function userSummary(request, reply) {
-  const { month, startDate, endDate } = monthQuery.parse(request.query);
-  const data = await adminService.getDashboardSummary(request.params.userId, month, startDate, endDate);
+  const { month, startDate, endDate, accountId } = monthQuery.parse(request.query);
+  const data = await adminService.getDashboardSummary(request.params.userId, month, startDate, endDate, accountId);
   return reply.send(data);
 }
 
@@ -99,35 +150,42 @@ export async function userTransactions(request, reply) {
   return reply.send(data);
 }
 
+export async function userTransfers(request, reply) {
+  const query = paginationQuery.parse(request.query);
+  const data = await adminService.getTransfers(request.params.userId, query);
+  return reply.send(data);
+}
+
 export async function userMonthly(request, reply) {
-  const { months } = numMonthsQuery.parse(request.query);
-  const data = await adminService.getMonthlySummary(request.params.userId, months);
+  const { months, accountId } = numMonthsQuery.parse(request.query);
+  const data = await adminService.getMonthlySummary(request.params.userId, months, accountId);
   return reply.send(data);
 }
 
 export async function userCategories(request, reply) {
-  const { month, startDate, endDate } = monthQuery.parse(request.query);
-  const data = await adminService.getCategoryBreakdown(request.params.userId, month, startDate, endDate);
+  const { month, startDate, endDate, accountId } = monthQuery.parse(request.query);
+  const data = await adminService.getCategoryBreakdown(request.params.userId, month, startDate, endDate, accountId);
   return reply.send(data);
 }
 
 export async function userRecent(request, reply) {
-  const { month, startDate, endDate } = monthQuery.parse(request.query);
+  const { month, startDate, endDate, accountId } = monthQuery.parse(request.query);
   const type = request.query.type;
   const limit = parseInt(request.query.limit) || 20;
-  const result = await adminService.getRecentActivity(request.params.userId, limit, month, startDate, endDate, type);
+  const result = await adminService.getRecentActivity(request.params.userId, limit, month, startDate, endDate, type, accountId);
   return reply.send({ data: result });
 }
 
 export async function userTopExpenses(request, reply) {
-  const { month, startDate, endDate } = monthQuery.parse(request.query);
+  const { month, startDate, endDate, accountId } = monthQuery.parse(request.query);
   const limit = parseInt(request.query.limit) || 5;
-  const data = await adminService.getTopExpenses(request.params.userId, limit, month, startDate, endDate);
+  const data = await adminService.getTopExpenses(request.params.userId, limit, month, startDate, endDate, accountId);
   return reply.send(data);
 }
 
 export async function userWeekly(request, reply) {
-  const data = await adminService.getWeeklySpending(request.params.userId);
+  const { accountId } = request.query;
+  const data = await adminService.getWeeklySpending(request.params.userId, accountId);
   return reply.send(data);
 }
 
@@ -190,8 +248,26 @@ export async function deleteUserTransaction(request, reply) {
 }
 
 export async function completeUserTransaction(request, reply) {
-  const transaction = await adminService.adminCompleteTransaction(request.params.userId, request.params.id);
+  const accountId = request.body?.accountId;
+  const transaction = await adminService.adminCompleteTransaction(request.params.userId, request.params.id, accountId);
   return reply.send({ transaction });
+}
+
+export async function createUserTransfer(request, reply) {
+  const data = createTransferSchema.parse(request.body);
+  const transfer = await adminService.adminCreateTransfer(request.params.userId, data);
+  return reply.code(201).send({ transfer });
+}
+
+export async function updateUserTransfer(request, reply) {
+  const data = updateTransferSchema.parse(request.body);
+  const transfer = await adminService.adminUpdateTransfer(request.params.userId, request.params.id, data);
+  return reply.send({ transfer });
+}
+
+export async function deleteUserTransfer(request, reply) {
+  await adminService.adminDeleteTransfer(request.params.userId, request.params.id);
+  return reply.code(204).send();
 }
 
 export async function createUserCategory(request, reply) {
@@ -209,4 +285,50 @@ export async function updateUserCategory(request, reply) {
 export async function deleteUserCategory(request, reply) {
   await adminService.adminDeleteCategory(request.params.userId, request.params.id);
   return reply.code(204).send();
+}
+
+// ── Admin SMS Automated Entries & Devices ──────────────────────────────────────
+
+export async function userSmsDevices(request, reply) {
+  const devices = await listDeviceTokens(request.params.userId, prisma);
+  return reply.send({ success: true, data: { devices } });
+}
+
+export async function createUserSmsDevice(request, reply) {
+  const data = createDeviceTokenSchema.parse(request.body || {});
+  const result = await createDeviceToken(request.params.userId, data, prisma);
+  return reply.code(201).send({ success: true, data: result });
+}
+
+export async function regenerateUserSmsDevice(request, reply) {
+  const result = await regenerateDeviceToken(request.params.userId, request.params.id, prisma);
+  return reply.send({ success: true, data: result });
+}
+
+export async function revokeUserSmsDevice(request, reply) {
+  const device = await revokeDeviceToken(request.params.userId, request.params.id, prisma);
+  return reply.send({ success: true, data: { device } });
+}
+
+export async function userSmsEvents(request, reply) {
+  const query = listSmsEventsQuerySchema.parse(request.query || {});
+  const data = await listSmsEvents(prisma, request.params.userId, query);
+  return reply.send({ success: true, data });
+}
+
+export async function updateUserSmsEvent(request, reply) {
+  const data = updateSmsEventSchema.parse(request.body || {});
+  const event = await updateSmsEvent(prisma, request.params.userId, request.params.id, data);
+  return reply.send({ success: true, data: { event } });
+}
+
+export async function deleteUserSmsEvent(request, reply) {
+  await deleteSmsEvent(prisma, request.params.userId, request.params.id);
+  return reply.code(204).send();
+}
+
+export async function acceptUserSmsEvent(request, reply) {
+  const overrides = acceptSmsEventSchema.parse(request.body || {});
+  const result = await acceptSmsEvent(prisma, request.params.userId, request.params.id, overrides);
+  return reply.code(201).send({ success: true, data: result });
 }

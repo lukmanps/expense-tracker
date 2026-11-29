@@ -1,19 +1,27 @@
 import prisma from '../../db/prisma.js';
+import { resolveAccountId } from '../account/account.service.js';
+
+const EXPENSE_INCLUDE = {
+  category: true,
+  account: { select: { id: true, name: true, type: true, color: true } },
+};
 
 export async function createExpense(userId, data) {
+  const accountId = await resolveAccountId(userId, data.accountId);
   return prisma.expense.create({
-    data: { ...data, userId },
-    include: { category: true },
+    data: { ...data, accountId, userId },
+    include: EXPENSE_INCLUDE,
   });
 }
 
 export async function getExpenses(userId, query) {
-  const { page, limit, categoryId, startDate, endDate, search, recurring, month } = query;
+  const { page, limit, categoryId, accountId, startDate, endDate, search, recurring, month } = query;
   const where = { userId };
 
   if (categoryId) where.categoryId = categoryId;
+  if (accountId && accountId !== 'all') where.accountId = accountId;
   if (recurring !== undefined) where.recurring = recurring;
-  
+
   if (month) {
     if (month === '3months') {
       const now = new Date();
@@ -42,7 +50,7 @@ export async function getExpenses(userId, query) {
   const [items, total] = await Promise.all([
     prisma.expense.findMany({
       where,
-      include: { category: true },
+      include: EXPENSE_INCLUDE,
       orderBy: { date: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
@@ -56,7 +64,7 @@ export async function getExpenses(userId, query) {
 export async function getExpenseById(userId, id) {
   const expense = await prisma.expense.findFirst({
     where: { id, userId },
-    include: { category: true },
+    include: EXPENSE_INCLUDE,
   });
   if (!expense) {
     const error = new Error('Expense not found');
@@ -68,10 +76,14 @@ export async function getExpenseById(userId, id) {
 
 export async function updateExpense(userId, id, data) {
   await getExpenseById(userId, id);
+  const nextData = { ...data };
+  if (data.accountId !== undefined) {
+    nextData.accountId = await resolveAccountId(userId, data.accountId);
+  }
   return prisma.expense.update({
     where: { id },
-    data,
-    include: { category: true },
+    data: nextData,
+    include: EXPENSE_INCLUDE,
   });
 }
 

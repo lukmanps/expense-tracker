@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import { 
   Wallet, TrendingUp, TrendingDown, Clock, ArrowRight, Loader2, 
   ArrowUpRight, ArrowDownLeft, ArrowLeftRight, 
-  PieChart as PieChartIcon 
+  PieChart as PieChartIcon, Plus, Pencil, Trash2, X, Star
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, 
@@ -14,8 +15,11 @@ import { toast } from 'sonner';
 import dayjs from 'dayjs';
 import { adminService } from '../services/admin.service.js';
 import useAdminStore from '../store/useAdminStore.js';
+import useAuthStore from '../store/useAuthStore.js';
 import AmountDisplay, { formatINR } from '../components/ui/AmountDisplay.jsx';
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import DateFilter, { buildFilter } from '../components/ui/DateFilter.jsx';
 
 const CustomTooltip = ({ active, payload, label }) => {
@@ -40,12 +44,29 @@ function filterToParams(filter) {
   return { month: filter.month };
 }
 
+const ACCOUNT_TYPES = ['cash', 'bank', 'card', 'wallet', 'savings'];
+const PRESET_COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#f43f5e', '#06b6d4', '#a855f7', '#ec4899', '#14b8a6'];
+
 export default function AccountPage() {
-  const { userId } = useParams();
+  const { userId: routeUserId } = useParams();
+  const currentUser = useAuthStore((s) => s.user);
+  const userId = currentUser?.isAdmin ? routeUserId : (currentUser?.id || routeUserId);
   const getAccount = useAdminStore((s) => s.getAccount);
   const getAccountColor = useAdminStore((s) => s.getAccountColor);
+  const refreshAccounts = useAdminStore((s) => s.refreshAccounts);
+  const selectedAccountId = useAdminStore((s) => s.selectedAccountId);
+  const setSelectedAccount = useAdminStore((s) => s.setSelectedAccount);
+  const selectedSubAccountId = useAdminStore((s) => s.selectedSubAccountId);
+  const setSelectedSubAccount = useAdminStore((s) => s.setSelectedSubAccount);
   const account = getAccount(userId);
+  const subAccounts = account?.accounts || [];
   const color = getAccountColor(userId) || '#5b72ee';
+
+  useEffect(() => {
+    if (userId && selectedAccountId !== userId) {
+      setSelectedAccount(userId);
+    }
+  }, [userId]);
 
   const [filter, setFilter] = useState(() =>
     buildFilter('month', {
@@ -59,19 +80,24 @@ export default function AccountPage() {
   const [topExpenses, setTopExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const [accModal, setAccModal] = useState(null); // null | { mode: 'create'|'edit', item?: obj }
+  const [accForm, setAccForm] = useState({ name: '', type: 'bank', last4: '', initialBalance: '0', color: '#6366f1', isDefault: false });
+  const [savingAcc, setSavingAcc] = useState(false);
+
   useEffect(() => {
     loadAll();
-  }, [userId, filter]);
+  }, [userId, filter, selectedSubAccountId]);
 
   async function loadAll() {
     setLoading(true);
     try {
       const params = filterToParams(filter);
+      const accFilter = selectedSubAccountId !== 'all' ? selectedSubAccountId : undefined;
       const [sum, mon, wk, top] = await Promise.all([
-        adminService.userSummary(userId, params.month || '', params.startDate, params.endDate),
-        adminService.userMonthly(userId, 12),
-        adminService.userWeekly(userId),
-        adminService.userTopExpenses(userId, 5, params.month || '', params.startDate, params.endDate),
+        adminService.userSummary(userId, params.month || '', params.startDate, params.endDate, accFilter),
+        adminService.userMonthly(userId, 12, accFilter),
+        adminService.userWeekly(userId, accFilter),
+        adminService.userTopExpenses(userId, 5, params.month || '', params.startDate, params.endDate, accFilter),
       ]);
       setSummary(sum);
       setMonthly(mon);
@@ -81,6 +107,85 @@ export default function AccountPage() {
       toast.error('Failed to load account data');
     } finally {
       setLoading(false);
+    }
+  }
+
+  function openCreateAccount() {
+    setAccForm({
+      name: '',
+      type: 'bank',
+      last4: '',
+      initialBalance: '0',
+      color: PRESET_COLORS[subAccounts.length % PRESET_COLORS.length],
+      isDefault: subAccounts.length === 0,
+    });
+    setAccModal({ mode: 'create' });
+  }
+
+  function openEditAccount(item) {
+    setAccForm({
+      name: item.name,
+      type: item.type || 'cash',
+      last4: item.last4 || '',
+      initialBalance: String(item.initialBalance ?? 0),
+      color: item.color || '#6366f1',
+      isDefault: Boolean(item.isDefault),
+    });
+    setAccModal({ mode: 'edit', item });
+  }
+
+  async function handleSaveAccount(e) {
+    e.preventDefault();
+    if (!accForm.name.trim()) {
+      toast.error('Account name is required');
+      return;
+    }
+    const cleanLast4 = accForm.last4.trim();
+    if (cleanLast4 && !/^\d{4}$/.test(cleanLast4)) {
+      toast.error('Last 4 digits must be exactly 4 numbers');
+      return;
+    }
+    setSavingAcc(true);
+    try {
+      const payload = {
+        name: accForm.name.trim(),
+        type: accForm.type,
+        last4: cleanLast4 || null,
+        initialBalance: parseFloat(accForm.initialBalance) || 0,
+        color: accForm.color,
+        isDefault: accForm.isDefault,
+      };
+      if (accModal.mode === 'edit') {
+        await adminService.updateAccount(userId, accModal.item.id, payload);
+        toast.success('Account updated');
+      } else {
+        await adminService.createAccount(userId, payload);
+        toast.success('Account created');
+      }
+      await refreshAccounts();
+      await loadAll();
+      setAccModal(null);
+    } catch (err) {
+      toast.error(err.message || 'Failed to save account');
+    } finally {
+      setSavingAcc(false);
+    }
+  }
+
+  async function handleDeleteAccount(item) {
+    if (subAccounts.length <= 1) {
+      toast.error('Customer must have at least one account');
+      return;
+    }
+    if (!window.confirm(`Delete account "${item.name}" and its transactions?`)) return;
+    try {
+      await adminService.deleteAccount(userId, item.id);
+      if (selectedSubAccountId === item.id) setSelectedSubAccount('all');
+      await refreshAccounts();
+      await loadAll();
+      toast.success('Account deleted');
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete account');
     }
   }
 
@@ -141,6 +246,79 @@ export default function AccountPage() {
               </Link>
             </Button>
           ))}
+        </div>
+      </div>
+
+      {/* Customer's Accounts Management */}
+      <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-bold text-gray-800">Accounts ({subAccounts.length})</h2>
+            <p className="text-xs text-gray-400">Click an account to filter metrics below</p>
+          </div>
+          <div className="flex items-center gap-2">
+            {selectedSubAccountId !== 'all' && (
+              <Button variant="outline" size="sm" onClick={() => setSelectedSubAccount('all')}>
+                Show All
+              </Button>
+            )}
+            <Button size="sm" onClick={openCreateAccount} className="gap-1.5">
+              <Plus size={14} /> Add Account
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {subAccounts.map((acc) => {
+            const active = selectedSubAccountId === acc.id;
+            return (
+              <div
+                key={acc.id}
+                onClick={() => setSelectedSubAccount(active ? 'all' : acc.id)}
+                className={`p-4 rounded-2xl border cursor-pointer transition-all ${
+                  active
+                    ? 'border-primary bg-primary/5 shadow-sm'
+                    : 'border-gray-100 bg-slate-50/50 hover:border-gray-200'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: acc.color || '#6366f1' }} />
+                    <span className="text-sm font-bold text-gray-800 truncate">{acc.name}</span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      onClick={() => openEditAccount(acc)}
+                      className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-white"
+                      title="Edit account"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                    {subAccounts.length > 1 && (
+                      <button
+                        onClick={() => handleDeleteAccount(acc)}
+                        className="p-1 rounded-md text-gray-400 hover:text-rose-600 hover:bg-white"
+                        title="Delete account"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 mb-2">
+                  <span className="text-[11px] text-gray-400 capitalize">{acc.type || 'cash'}</span>
+                  {acc.isDefault && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded-full">
+                      <Star size={9} className="fill-current" /> Default
+                    </span>
+                  )}
+                </div>
+                <div className={`text-lg font-extrabold tabular-nums ${(acc.balance ?? 0) >= 0 ? 'text-gray-900' : 'text-rose-600'}`}>
+                  {formatINR(acc.balance ?? 0)}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -369,6 +547,94 @@ export default function AccountPage() {
             )}
           </div>
         </>
+      )}
+
+      {accModal && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl border shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <h3 className="text-lg font-bold text-gray-900">
+                {accModal.mode === 'edit' ? 'Edit Account' : 'Add Account'}
+              </h3>
+              <button onClick={() => setAccModal(null)} className="p-1.5 text-gray-400 hover:text-gray-700">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveAccount} className="p-6 space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Account Name</label>
+                <Input
+                  value={accForm.name}
+                  onChange={(e) => setAccForm({ ...accForm, name: e.target.value })}
+                  placeholder="e.g. HDFC Bank, Cash, Savings"
+                  autoFocus
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Type</label>
+                  <Select value={accForm.type} onValueChange={(v) => setAccForm({ ...accForm, type: v })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ACCOUNT_TYPES.map((t) => (
+                        <SelectItem key={t} value={t} className="capitalize">{t}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Last 4 Digits</label>
+                  <Input
+                    maxLength={4}
+                    value={accForm.last4}
+                    onChange={(e) => setAccForm({ ...accForm, last4: e.target.value.replace(/\D/g, '') })}
+                    placeholder="e.g. 3454"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Opening Bal.</label>
+                  <Input
+                    type="number"
+                    step="any"
+                    value={accForm.initialBalance}
+                    onChange={(e) => setAccForm({ ...accForm, initialBalance: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Color</label>
+                <div className="flex gap-2">
+                  {PRESET_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setAccForm({ ...accForm, color: c })}
+                      className={`w-6 h-6 rounded-full border-2 ${accForm.color === c ? 'border-gray-900 scale-110' : 'border-transparent'}`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={accForm.isDefault}
+                  onChange={(e) => setAccForm({ ...accForm, isDefault: e.target.checked })}
+                  className="w-4 h-4 accent-primary rounded"
+                />
+                <span className="text-sm font-medium text-gray-700">Set as default account</span>
+              </label>
+              <div className="flex gap-3 pt-2">
+                <Button type="button" variant="outline" className="flex-1" onClick={() => setAccModal(null)}>Cancel</Button>
+                <Button type="submit" className="flex-1" disabled={savingAcc}>
+                  {savingAcc && <Loader2 size={14} className="animate-spin mr-2" />}
+                  {accModal.mode === 'edit' ? 'Update' : 'Create'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

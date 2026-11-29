@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Moon, Sun, LogOut, Download, ChevronRight, User, Phone, Mail, Layers, Edit2 } from 'lucide-react';
+import { Moon, Sun, LogOut, Download, ChevronRight, User, Phone, Mail, Layers, Edit2, Wallet, Smartphone } from 'lucide-react';
 import { toast } from 'sonner';
 import useAuthStore from '../store/useAuthStore';
 import useThemeStore from '../store/useThemeStore';
@@ -70,6 +70,18 @@ export default function ProfilePage() {
           <div className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${theme === 'dark' ? 'translate-x-5' : 'translate-x-0'}`} />
         </div>
       ),
+    },
+    {
+      icon: Wallet,
+      label: 'Manage Accounts',
+      action: () => navigate('/accounts'),
+      trailing: <ChevronRight className="w-4 h-4 text-text-muted" />,
+    },
+    {
+      icon: Smartphone,
+      label: 'Automated SMS Entries',
+      action: () => navigate('/automated-entries'),
+      trailing: <ChevronRight className="w-4 h-4 text-text-muted" />,
     },
     {
       icon: Layers,

@@ -1,16 +1,24 @@
 import prisma from '../../db/prisma.js';
+import { resolveAccountId } from '../account/account.service.js';
+
+const INCOME_INCLUDE = {
+  account: { select: { id: true, name: true, type: true, color: true } },
+};
 
 export async function createIncome(userId, data) {
+  const accountId = await resolveAccountId(userId, data.accountId);
   return prisma.income.create({
-    data: { ...data, userId },
+    data: { ...data, accountId, userId },
+    include: INCOME_INCLUDE,
   });
 }
 
 export async function getIncomes(userId, query) {
-  const { page, limit, source, startDate, endDate, search } = query;
+  const { page, limit, source, accountId, startDate, endDate, search } = query;
   const where = { userId };
 
   if (source) where.source = source;
+  if (accountId && accountId !== 'all') where.accountId = accountId;
   if (startDate || endDate) {
     where.date = {};
     if (startDate) where.date.gte = new Date(startDate);
@@ -26,6 +34,7 @@ export async function getIncomes(userId, query) {
   const [items, total] = await Promise.all([
     prisma.income.findMany({
       where,
+      include: INCOME_INCLUDE,
       orderBy: { date: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
@@ -37,7 +46,10 @@ export async function getIncomes(userId, query) {
 }
 
 export async function getIncomeById(userId, id) {
-  const income = await prisma.income.findFirst({ where: { id, userId } });
+  const income = await prisma.income.findFirst({
+    where: { id, userId },
+    include: INCOME_INCLUDE,
+  });
   if (!income) {
     const error = new Error('Income not found');
     error.statusCode = 404;
@@ -48,7 +60,15 @@ export async function getIncomeById(userId, id) {
 
 export async function updateIncome(userId, id, data) {
   await getIncomeById(userId, id);
-  return prisma.income.update({ where: { id }, data });
+  const nextData = { ...data };
+  if (data.accountId !== undefined) {
+    nextData.accountId = await resolveAccountId(userId, data.accountId);
+  }
+  return prisma.income.update({
+    where: { id },
+    data: nextData,
+    include: INCOME_INCLUDE,
+  });
 }
 
 export async function deleteIncome(userId, id) {

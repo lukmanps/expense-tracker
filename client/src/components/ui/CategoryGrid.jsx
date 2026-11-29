@@ -18,6 +18,8 @@ const iconMap = {
   'plus-circle': Icons.PlusCircle,
   'circle': Icons.Circle,
   'tag': Icons.Tag,
+  'repeat': Icons.Repeat,
+  'arrow-left-right': Icons.ArrowLeftRight,
 };
 
 function getIcon(iconName) {

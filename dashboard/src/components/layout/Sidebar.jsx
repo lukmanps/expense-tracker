@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Users, LogOut, ShieldCheck, ArrowLeftRight, Tags
+  LayoutDashboard, Users, LogOut, ShieldCheck, ArrowLeftRight, Tags, Wallet, Smartphone
 } from 'lucide-react';
 import useAuthStore from '../../store/useAuthStore.js';
 import useAdminStore, { ACCOUNT_COLORS } from '../../store/useAdminStore.js';
@@ -40,7 +40,9 @@ export default function Sidebar() {
         </div>
         <div>
           <div className="text-[15px] font-bold text-gray-900 leading-tight">Xpense</div>
-          <div className="text-[9px] font-semibold uppercase tracking-widest text-gray-400">Admin Panel</div>
+          <div className="text-[9px] font-semibold uppercase tracking-widest text-gray-400">
+            {user?.isAdmin ? 'Admin Panel' : 'Expense Tracker'}
+          </div>
         </div>
       </div>
 
@@ -56,12 +58,21 @@ export default function Sidebar() {
           <NavLink to="/transactions" className={navClass}>
             <ArrowLeftRight size={16} /> Transactions
           </NavLink>
+          <NavLink to="/automated-entries" className={navClass}>
+            <Smartphone size={16} /> Automated
+          </NavLink>
           <NavLink to="/categories" className={navClass}>
             <Tags size={16} /> Categories
           </NavLink>
-          <NavLink to="/accounts" className={navClass}>
-            <Users size={16} /> Customers
-          </NavLink>
+          {user?.isAdmin ? (
+            <NavLink to="/accounts" className={navClass}>
+              <Users size={16} /> Customers
+            </NavLink>
+          ) : (
+            <NavLink to={`/accounts/${user?.id || ''}`} className={navClass}>
+              <Wallet size={16} /> Accounts
+            </NavLink>
+          )}
         </nav>
 
 
@@ -88,7 +99,9 @@ export default function Sidebar() {
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-gray-800 truncate">{user.name}</div>
-                <div className="text-[10px] text-gray-400 font-medium">Administrator</div>
+                <div className="text-[10px] text-gray-400 font-medium">
+                  {user.isAdmin ? 'Administrator' : 'Member'}
+                </div>
               </div>
             </div>
           </div>

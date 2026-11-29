@@ -10,9 +10,22 @@ export async function createUser({ phone, name, password, email }) {
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
-  const user = await prisma.user.create({
-    data: { phone, name, password: hashedPassword, email },
-    select: { id: true, phone: true, name: true, email: true, avatar: true, createdAt: true },
+  const user = await prisma.$transaction(async (tx) => {
+    const createdUser = await tx.user.create({
+      data: { phone, name, password: hashedPassword, email },
+      select: { id: true, phone: true, name: true, email: true, avatar: true, createdAt: true },
+    });
+    await tx.account.create({
+      data: {
+        name: 'Main Account',
+        type: 'cash',
+        initialBalance: 0,
+        color: '#6366f1',
+        isDefault: true,
+        userId: createdUser.id,
+      },
+    });
+    return createdUser;
   });
   return user;
 }

@@ -6,7 +6,6 @@ export const transactionService = {
   create: (data) => api.post('/transactions', data),
   update: (id, data) => api.patch(`/transactions/${id}`, data),
   toggleStatus: (id) => api.patch(`/transactions/${id}/toggle`, {}),
-  complete: (id) => api.patch(`/transactions/${id}/complete`, {}),
+  complete: (id, accountId) => api.patch(`/transactions/${id}/complete`, accountId ? { accountId } : {}),
   delete: (id) => api.delete(`/transactions/${id}`),
 };
-

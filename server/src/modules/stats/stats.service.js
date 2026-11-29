@@ -1,93 +1,174 @@
 import prisma from '../../db/prisma.js';
 
-export async function getDashboardSummary(userId, month, startDate, endDate) {
-  let startOfMonth, endOfMonth, monthLabel;
-  if (startDate && endDate) {
-    startOfMonth = new Date(startDate);
-    endOfMonth = new Date(endDate);
-    monthLabel = 'Custom Range';
-  } else if (month === '3months') {
-    const now = new Date();
-    startOfMonth = new Date(now.getFullYear(), now.getMonth() - 3, 1);
-    endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-    monthLabel = 'Last 3 Months';
-  } else if (month === '6months') {
-    const now = new Date();
-    startOfMonth = new Date(now.getFullYear(), now.getMonth() - 6, 1);
-    endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-    monthLabel = 'Last 6 Months';
-  } else if (month === 'all') {
-    startOfMonth = new Date(2000, 0, 1);
-    endOfMonth = new Date(2100, 0, 1);
-    monthLabel = 'All Time';
-  } else if (month === 'this_month') {
-    const now = new Date();
-    startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-    monthLabel = 'This Month';
-  } else if (month === 'last_month') {
-    const now = new Date();
-    startOfMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    endOfMonth = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
-    monthLabel = 'Last Month';
-  } else if (month) {
-    const [y, m] = month.split('-').map(Number);
-    startOfMonth = new Date(y, m - 1, 1);
-    endOfMonth = new Date(y, m, 0, 23, 59, 59);
-    monthLabel = startOfMonth.toLocaleString('default', { month: 'long', year: 'numeric' });
-  } else {
-    const now = new Date();
-    startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-    monthLabel = now.toLocaleString('default', { month: 'long', year: 'numeric' });
-  }
+function normalizeAccountId(accountId) {
+  return accountId && accountId !== 'all' ? accountId : undefined;
+}
 
-  const [allIncome, allExpense, monthIncome, monthExpense, pendingToReceive, pendingToPay] = await Promise.all([
+function resolveDateRange(monthStr, startDate, endDate, defaultToCurrentMonth = true) {
+  if (startDate && endDate) {
+    return {
+      start: new Date(startDate),
+      end: new Date(endDate),
+      label: 'Custom Range',
+    };
+  }
+  if (monthStr === '3months') {
+    const now = new Date();
+    return {
+      start: new Date(now.getFullYear(), now.getMonth() - 3, 1),
+      end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
+      label: 'Last 3 Months',
+    };
+  }
+  if (monthStr === '6months') {
+    const now = new Date();
+    return {
+      start: new Date(now.getFullYear(), now.getMonth() - 6, 1),
+      end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
+      label: 'Last 6 Months',
+    };
+  }
+  if (monthStr === 'all') {
+    return {
+      start: null,
+      end: null,
+      label: 'All Time',
+    };
+  }
+  if (monthStr === 'this_month') {
+    const now = new Date();
+    return {
+      start: new Date(now.getFullYear(), now.getMonth(), 1),
+      end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
+      label: 'This Month',
+    };
+  }
+  if (monthStr === 'last_month') {
+    const now = new Date();
+    return {
+      start: new Date(now.getFullYear(), now.getMonth() - 1, 1),
+      end: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59),
+      label: 'Last Month',
+    };
+  }
+  if (monthStr) {
+    const [y, m] = monthStr.split('-').map(Number);
+    const start = new Date(y, m - 1, 1);
+    return {
+      start,
+      end: new Date(y, m, 0, 23, 59, 59),
+      label: start.toLocaleString('default', { month: 'long', year: 'numeric' }),
+    };
+  }
+  if (!defaultToCurrentMonth) {
+    return { start: null, end: null, label: 'All Time' };
+  }
+  const now = new Date();
+  return {
+    start: new Date(now.getFullYear(), now.getMonth(), 1),
+    end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
+    label: now.toLocaleString('default', { month: 'long', year: 'numeric' }),
+  };
+}
+
+function toDateWhere(range) {
+  if (!range.start && !range.end) return {};
+  const date = {};
+  if (range.start) date.gte = range.start;
+  if (range.end) date.lte = range.end;
+  return { date };
+}
+
+export async function getDashboardSummary(userId, month, startDate, endDate, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
+  const range = resolveDateRange(month, startDate, endDate, true);
+  const dateFilter = toDateWhere(range);
+
+  const [
+    accountAgg,
+    allIncome,
+    allExpense,
+    monthIncome,
+    monthExpense,
+    pendingToReceive,
+    pendingToPay,
+    allTransfersIn,
+    allTransfersOut,
+    monthTransfersIn,
+    monthTransfersOut,
+  ] = await Promise.all([
+    prisma.account.aggregate({
+      where: { userId, ...(accId ? { id: accId } : {}) },
+      _sum: { initialBalance: true },
+    }),
     prisma.income.aggregate({
-      where: { userId },
+      where: { userId, ...accWhere },
       _sum: { amount: true },
     }),
     prisma.expense.aggregate({
-      where: { userId },
+      where: { userId, ...accWhere },
       _sum: { amount: true },
     }),
     prisma.income.aggregate({
-      where: { userId, date: { gte: startOfMonth, lte: endOfMonth } },
+      where: { userId, ...accWhere, ...dateFilter },
       _sum: { amount: true },
     }),
     prisma.expense.aggregate({
-      where: { userId, date: { gte: startOfMonth, lte: endOfMonth } },
+      where: { userId, ...accWhere, ...dateFilter },
       _sum: { amount: true },
     }),
     prisma.transaction.aggregate({
-      where: { userId, type: 'to_receive', status: 'pending' },
+      where: { userId, ...accWhere, type: 'to_receive', status: 'pending' },
       _sum: { amount: true },
     }),
     prisma.transaction.aggregate({
-      where: { userId, type: 'to_pay', status: 'pending' },
+      where: { userId, ...accWhere, type: 'to_pay', status: 'pending' },
       _sum: { amount: true },
     }),
+    accId
+      ? prisma.transfer.aggregate({ where: { userId, toAccountId: accId }, _sum: { amount: true } })
+      : Promise.resolve({ _sum: { amount: 0 } }),
+    accId
+      ? prisma.transfer.aggregate({ where: { userId, fromAccountId: accId }, _sum: { amount: true } })
+      : Promise.resolve({ _sum: { amount: 0 } }),
+    accId
+      ? prisma.transfer.aggregate({ where: { userId, toAccountId: accId, ...dateFilter }, _sum: { amount: true } })
+      : Promise.resolve({ _sum: { amount: 0 } }),
+    accId
+      ? prisma.transfer.aggregate({ where: { userId, fromAccountId: accId, ...dateFilter }, _sum: { amount: true } })
+      : Promise.resolve({ _sum: { amount: 0 } }),
   ]);
 
+  const initialBalance = accountAgg._sum.initialBalance || 0;
   const totalAllIncome = allIncome._sum.amount || 0;
   const totalAllExpense = allExpense._sum.amount || 0;
+  const transfersIn = allTransfersIn._sum.amount || 0;
+  const transfersOut = allTransfersOut._sum.amount || 0;
   const mIncome = monthIncome._sum.amount || 0;
   const mExpense = monthExpense._sum.amount || 0;
 
   return {
+    initialBalance,
     totalIncome: totalAllIncome,
     totalExpense: totalAllExpense,
-    balance: totalAllIncome - totalAllExpense,
+    transfersIn,
+    transfersOut,
+    balance: initialBalance + totalAllIncome - totalAllExpense + transfersIn - transfersOut,
     monthIncome: mIncome,
     monthExpense: mExpense,
+    monthTransfersIn: monthTransfersIn._sum.amount || 0,
+    monthTransfersOut: monthTransfersOut._sum.amount || 0,
     monthBalance: mIncome - mExpense,
     pendingToReceive: pendingToReceive._sum.amount || 0,
     pendingToPay: pendingToPay._sum.amount || 0,
-    month: monthLabel,
+    month: range.label,
   };
 }
 
-export async function getWeeklySpending(userId) {
+export async function getWeeklySpending(userId, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
   const now = new Date();
   const days = [];
 
@@ -98,7 +179,7 @@ export async function getWeeklySpending(userId) {
     const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59);
 
     const result = await prisma.expense.aggregate({
-      where: { userId, date: { gte: dayStart, lte: dayEnd } },
+      where: { userId, ...accWhere, date: { gte: dayStart, lte: dayEnd } },
       _sum: { amount: true },
     });
 
@@ -112,7 +193,9 @@ export async function getWeeklySpending(userId) {
   return days;
 }
 
-export async function getLastWeeklySpending(userId) {
+export async function getLastWeeklySpending(userId, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
   const now = new Date();
   const days = [];
 
@@ -123,7 +206,7 @@ export async function getLastWeeklySpending(userId) {
     const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59);
 
     const result = await prisma.expense.aggregate({
-      where: { userId, date: { gte: dayStart, lte: dayEnd } },
+      where: { userId, ...accWhere, date: { gte: dayStart, lte: dayEnd } },
       _sum: { amount: true },
     });
 
@@ -137,7 +220,9 @@ export async function getLastWeeklySpending(userId) {
   return days;
 }
 
-export async function getMonthlySummary(userId, numMonths = 6) {
+export async function getMonthlySummary(userId, numMonths = 6, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
   const now = new Date();
   const count = Math.min(Math.max(parseInt(numMonths) || 6, 1), 12);
   const queries = [];
@@ -147,8 +232,8 @@ export async function getMonthlySummary(userId, numMonths = 6) {
     const endDate = new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59);
     queries.push(
       Promise.all([
-        prisma.income.aggregate({ where: { userId, date: { gte: date, lte: endDate } }, _sum: { amount: true } }),
-        prisma.expense.aggregate({ where: { userId, date: { gte: date, lte: endDate } }, _sum: { amount: true } }),
+        prisma.income.aggregate({ where: { userId, ...accWhere, date: { gte: date, lte: endDate } }, _sum: { amount: true } }),
+        prisma.expense.aggregate({ where: { userId, ...accWhere, date: { gte: date, lte: endDate } }, _sum: { amount: true } }),
       ]).then(([income, expense]) => ({
         month: date.toLocaleDateString('en', { month: 'short' }),
         year: date.getFullYear(),
@@ -161,15 +246,18 @@ export async function getMonthlySummary(userId, numMonths = 6) {
   return Promise.all(queries);
 }
 
-export async function getMonthWeekly(userId, monthStr) {
-  if (monthStr === '3months') return getMonthlySummary(userId, 3);
-  if (monthStr === '6months') return getMonthlySummary(userId, 6);
-  if (monthStr === 'all') return getMonthlySummary(userId, 12);
+export async function getMonthWeekly(userId, monthStr, accountId) {
+  if (monthStr === '3months') return getMonthlySummary(userId, 3, accountId);
+  if (monthStr === '6months') return getMonthlySummary(userId, 6, accountId);
+  if (monthStr === 'all') return getMonthlySummary(userId, 12, accountId);
+
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
 
   let year, month;
   if (monthStr) {
     [year, month] = monthStr.split('-').map(Number);
-    month -= 1; // JS months are 0-indexed
+    month -= 1;
   } else {
     const now = new Date();
     year = now.getFullYear();
@@ -189,8 +277,8 @@ export async function getMonthWeekly(userId, monthStr) {
       const startDate = new Date(year, month, start);
       const endDate = new Date(year, month, end, 23, 59, 59);
       return Promise.all([
-        prisma.income.aggregate({ where: { userId, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
-        prisma.expense.aggregate({ where: { userId, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
+        prisma.income.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
+        prisma.expense.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
       ]).then(([income, expense]) => ({
         month: label,
         income: income._sum.amount || 0,
@@ -200,7 +288,9 @@ export async function getMonthWeekly(userId, monthStr) {
   );
 }
 
-export async function getLastMonthWeekly(userId) {
+export async function getLastMonthWeekly(userId, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
   const now = new Date();
   const year = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
   const month = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
@@ -218,8 +308,8 @@ export async function getLastMonthWeekly(userId) {
       const startDate = new Date(year, month, start);
       const endDate = new Date(year, month, end, 23, 59, 59);
       return Promise.all([
-        prisma.income.aggregate({ where: { userId, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
-        prisma.expense.aggregate({ where: { userId, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
+        prisma.income.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
+        prisma.expense.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
       ]).then(([income, expense]) => ({
         month: label,
         income: income._sum.amount || 0,
@@ -229,35 +319,14 @@ export async function getLastMonthWeekly(userId) {
   );
 }
 
-export async function getCategoryBreakdown(userId, monthStr, startDate, endDate) {
-  let dateFilter = {};
-  if (startDate && endDate) {
-    dateFilter = { date: { gte: new Date(startDate), lte: new Date(endDate) } };
-  } else if (monthStr === '3months') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 3, 1) } };
-  } else if (monthStr === '6months') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 6, 1) } };
-  } else if (monthStr === 'all') {
-    dateFilter = {};
-  } else if (monthStr === 'this_month') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth(), 1), lte: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59) } };
-  } else if (monthStr === 'last_month') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 1, 1), lte: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59) } };
-  } else if (monthStr) {
-    const [y, m] = monthStr.split('-').map(Number);
-    dateFilter = { date: { gte: new Date(y, m - 1, 1), lte: new Date(y, m, 0, 23, 59, 59) } };
-  } else {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth(), 1), lte: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59) } };
-  }
+export async function getCategoryBreakdown(userId, monthStr, startDate, endDate, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
+  const dateFilter = toDateWhere(resolveDateRange(monthStr, startDate, endDate, true));
 
   const expenses = await prisma.expense.groupBy({
     by: ['categoryId'],
-    where: { userId, ...dateFilter },
+    where: { userId, ...accWhere, ...dateFilter },
     _sum: { amount: true },
   });
 
@@ -278,45 +347,64 @@ export async function getCategoryBreakdown(userId, monthStr, startDate, endDate)
     .sort((a, b) => b.amount - a.amount);
 }
 
-export async function getRecentActivity(userId, limit = 10, month, startDate, endDate, type) {
-  let dateFilter = {};
-  if (startDate && endDate) {
-    dateFilter = { date: { gte: new Date(startDate), lte: new Date(endDate) } };
-  } else if (month === '3months') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 3, 1) } };
-  } else if (month === '6months') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 6, 1) } };
-  } else if (month === 'all') {
-    dateFilter = {};
-  } else if (month === 'this_month') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth(), 1), lte: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59) } };
-  } else if (month === 'last_month') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 1, 1), lte: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59) } };
-  } else if (month) {
-    const [y, m] = month.split('-').map(Number);
-    dateFilter = { date: { gte: new Date(y, m - 1, 1), lte: new Date(y, m, 0, 23, 59, 59) } };
-  }
+export async function getRecentActivity(userId, limit = 10, month, startDate, endDate, type, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
+  const dateFilter = toDateWhere(resolveDateRange(month, startDate, endDate, false));
 
-  const fetchExpenses = !type || type === 'expense';
-  const fetchIncomes = !type || type === 'income';
+  const fetchExpenses = !type || type === 'all' || type === 'expense';
+  const fetchIncomes = !type || type === 'all' || type === 'income';
+  const fetchTransfers = !type || type === 'all' || type === 'transfer';
 
-  const [recentExpenses, recentIncomes] = await Promise.all([
-    fetchExpenses ? prisma.expense.findMany({
-      where: { userId, ...dateFilter },
-      include: { category: true },
-      orderBy: { date: 'desc' },
-      take: limit,
-    }) : Promise.resolve([]),
-    fetchIncomes ? prisma.income.findMany({
-      where: { userId, ...dateFilter },
-      orderBy: { date: 'desc' },
-      take: limit,
-    }) : Promise.resolve([]),
+  const transferWhere = {
+    userId,
+    ...dateFilter,
+    ...(accId ? { OR: [{ fromAccountId: accId }, { toAccountId: accId }] } : {}),
+  };
+
+  const [recentExpenses, recentIncomes, recentTransfers, incomeCategories] = await Promise.all([
+    fetchExpenses
+      ? prisma.expense.findMany({
+          where: { userId, ...accWhere, ...dateFilter },
+          include: {
+            category: true,
+            account: { select: { id: true, name: true, color: true } },
+          },
+          orderBy: { date: 'desc' },
+          take: limit,
+        })
+      : Promise.resolve([]),
+    fetchIncomes
+      ? prisma.income.findMany({
+          where: { userId, ...accWhere, ...dateFilter },
+          include: {
+            account: { select: { id: true, name: true, color: true } },
+          },
+          orderBy: { date: 'desc' },
+          take: limit,
+        })
+      : Promise.resolve([]),
+    fetchTransfers
+      ? prisma.transfer.findMany({
+          where: transferWhere,
+          include: {
+            fromAccount: { select: { id: true, name: true, color: true } },
+            toAccount: { select: { id: true, name: true, color: true } },
+          },
+          orderBy: { date: 'desc' },
+          take: limit,
+        })
+      : Promise.resolve([]),
+    fetchIncomes
+      ? prisma.category.findMany({
+          where: { type: 'income', OR: [{ isDefault: true }, { userId }] },
+        })
+      : Promise.resolve([]),
   ]);
+
+  const incomeCatByName = Object.fromEntries(
+    incomeCategories.map((c) => [c.name.toLowerCase(), c])
+  );
 
   const activities = [
     ...recentExpenses.map((e) => ({
@@ -327,77 +415,98 @@ export async function getRecentActivity(userId, limit = 10, month, startDate, en
       icon: e.category.icon,
       color: e.category.color,
       notes: e.notes,
+      accountId: e.accountId,
+      accountName: e.account?.name,
+      accountColor: e.account?.color,
       date: e.date,
     })),
-    ...recentIncomes.map((i) => ({
-      id: i.id,
-      type: 'income',
-      amount: i.amount,
-      title: i.source,
-      icon: 'banknote',
-      color: '#22C55E',
-      notes: i.notes,
-      date: i.date,
-    })),
+    ...recentIncomes.map((i) => {
+      const cat = incomeCatByName[i.source?.toLowerCase()];
+      return {
+        id: i.id,
+        type: 'income',
+        amount: i.amount,
+        title: i.source,
+        icon: cat?.icon || 'banknote',
+        color: cat?.color || '#22C55E',
+        notes: i.notes,
+        accountId: i.accountId,
+        accountName: i.account?.name,
+        accountColor: i.account?.color,
+        date: i.date,
+      };
+    }),
+    ...recentTransfers.map((t) => {
+      const isIncoming = accId && t.toAccountId === accId;
+      const isOutgoing = accId && t.fromAccountId === accId;
+      return {
+        id: t.id,
+        type: 'transfer',
+        amount: isIncoming ? t.amount : isOutgoing ? -t.amount : t.amount,
+        direction: isIncoming ? 'in' : isOutgoing ? 'out' : 'internal',
+        title: `${t.fromAccount.name} → ${t.toAccount.name}`,
+        icon: 'repeat',
+        color: '#6366F1',
+        notes: t.notes,
+        fromAccountId: t.fromAccountId,
+        toAccountId: t.toAccountId,
+        accountName: `${t.fromAccount.name} → ${t.toAccount.name}`,
+        date: t.date,
+      };
+    }),
   ].sort((a, b) => new Date(b.date) - new Date(a.date));
 
   return activities.slice(0, limit);
 }
 
-export async function exportCSV(userId) {
-  const [expenses, incomes] = await Promise.all([
+export async function exportCSV(userId, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
+
+  const [expenses, incomes, transfers] = await Promise.all([
     prisma.expense.findMany({
-      where: { userId },
-      include: { category: true },
+      where: { userId, ...accWhere },
+      include: { category: true, account: true },
       orderBy: { date: 'desc' },
     }),
     prisma.income.findMany({
-      where: { userId },
+      where: { userId, ...accWhere },
+      include: { account: true },
+      orderBy: { date: 'desc' },
+    }),
+    prisma.transfer.findMany({
+      where: {
+        userId,
+        ...(accId ? { OR: [{ fromAccountId: accId }, { toAccountId: accId }] } : {}),
+      },
+      include: { fromAccount: true, toAccount: true },
       orderBy: { date: 'desc' },
     }),
   ]);
 
-  let csv = 'Type,Amount,Category/Source,Date,Notes\n';
+  let csv = 'Type,Amount,Account,Category/Source,Date,Notes\n';
 
   for (const e of expenses) {
-    csv += `Expense,${e.amount},"${e.category.name}",${e.date.toISOString().split('T')[0]},"${e.notes || ''}"\n`;
+    csv += `Expense,${e.amount},"${e.account?.name || ''}","${e.category.name}",${e.date.toISOString().split('T')[0]},"${e.notes || ''}"\n`;
   }
   for (const i of incomes) {
-    csv += `Income,${i.amount},"${i.source}",${i.date.toISOString().split('T')[0]},"${i.notes || ''}"\n`;
+    csv += `Income,${i.amount},"${i.account?.name || ''}","${i.source}",${i.date.toISOString().split('T')[0]},"${i.notes || ''}"\n`;
+  }
+  for (const t of transfers) {
+    csv += `Transfer,${t.amount},"${t.fromAccount.name} -> ${t.toAccount.name}","Transfer",${t.date.toISOString().split('T')[0]},"${t.notes || ''}"\n`;
   }
 
   return csv;
 }
 
-export async function getTopExpenses(userId, limit = 5, monthStr, startDate, endDate) {
-  let dateFilter = {};
-  if (startDate && endDate) {
-    dateFilter = { date: { gte: new Date(startDate), lte: new Date(endDate) } };
-  } else if (monthStr === '3months') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 3, 1) } };
-  } else if (monthStr === '6months') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 6, 1) } };
-  } else if (monthStr === 'all') {
-    dateFilter = {};
-  } else if (monthStr === 'this_month') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth(), 1), lte: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59) } };
-  } else if (monthStr === 'last_month') {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth() - 1, 1), lte: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59) } };
-  } else if (monthStr) {
-    const [y, m] = monthStr.split('-').map(Number);
-    dateFilter = { date: { gte: new Date(y, m - 1, 1), lte: new Date(y, m, 0, 23, 59, 59) } };
-  } else {
-    const now = new Date();
-    dateFilter = { date: { gte: new Date(now.getFullYear(), now.getMonth(), 1), lte: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59) } };
-  }
+export async function getTopExpenses(userId, limit = 5, monthStr, startDate, endDate, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
+  const dateFilter = toDateWhere(resolveDateRange(monthStr, startDate, endDate, true));
 
   const expenses = await prisma.expense.findMany({
-    where: { userId, ...dateFilter },
-    include: { category: true },
+    where: { userId, ...accWhere, ...dateFilter },
+    include: { category: true, account: { select: { id: true, name: true, color: true } } },
     orderBy: { amount: 'desc' },
     take: limit,
   });
@@ -407,6 +516,7 @@ export async function getTopExpenses(userId, limit = 5, monthStr, startDate, end
     amount: e.amount,
     name: e.notes || e.category.name,
     categoryName: e.category.name,
+    accountName: e.account?.name,
     icon: e.category.icon,
     color: e.category.color,
     date: e.date,

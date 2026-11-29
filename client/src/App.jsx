@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import useAuthStore from './store/useAuthStore';
 import useThemeStore from './store/useThemeStore';
 import usePwaStore from './store/usePwaStore';
+import useAccountStore from './store/useAccountStore';
 import MobileLayout from './layouts/MobileLayout';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -19,6 +20,9 @@ import CategoriesPage from './pages/CategoriesPage';
 import BillsPage from './pages/BillsPage';
 import AddBillPage from './pages/AddBillPage';
 import EditProfilePage from './pages/EditProfilePage';
+import AccountsPage from './pages/AccountsPage';
+import AddTransferPage from './pages/AddTransferPage';
+import AutomatedEntriesPage from './pages/AutomatedEntriesPage';
 
 function ProtectedRoute({ children }) {
   const { isAuthenticated, isLoading } = useAuthStore();
@@ -48,6 +52,8 @@ function AuthRoute({ children }) {
 
 export default function App() {
   const fetchUser = useAuthStore((s) => s.fetchUser);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const fetchAccounts = useAccountStore((s) => s.fetchAccounts);
   const initTheme = useThemeStore((s) => s.initTheme);
   const setInstallPrompt = usePwaStore((s) => s.setInstallPrompt);
 
@@ -64,6 +70,12 @@ export default function App() {
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
   }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchAccounts();
+    }
+  }, [isAuthenticated]);
 
   return (
     <BrowserRouter>
@@ -99,6 +111,9 @@ export default function App() {
         <Route path="/categories" element={<ProtectedRoute><CategoriesPage /></ProtectedRoute>} />
         <Route path="/add-bill" element={<ProtectedRoute><AddBillPage /></ProtectedRoute>} />
         <Route path="/edit-profile" element={<ProtectedRoute><EditProfilePage /></ProtectedRoute>} />
+        <Route path="/accounts" element={<ProtectedRoute><AccountsPage /></ProtectedRoute>} />
+        <Route path="/add-transfer" element={<ProtectedRoute><AddTransferPage /></ProtectedRoute>} />
+        <Route path="/automated-entries" element={<ProtectedRoute><AutomatedEntriesPage /></ProtectedRoute>} />
 
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />

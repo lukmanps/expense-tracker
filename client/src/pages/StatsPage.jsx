@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { ArrowUpRight, Download, ChevronDown } from 'lucide-react';
 import { statsService } from '../services/stats.service';
+import useAccountStore from '../store/useAccountStore';
+import AccountSelector from '../components/ui/AccountSelector';
 import Card from '../components/ui/Card';
 import FilterChips from '../components/ui/FilterChips';
 import { DashboardSkeleton } from '../components/ui/SkeletonLoader';
@@ -43,6 +45,7 @@ function getCurrentMonth() {
 }
 
 export default function StatsPage() {
+  const selectedAccountId = useAccountStore((s) => s.selectedAccountId);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get('tab') || 'overview';
   const selectedMonth = searchParams.get('month') || getCurrentMonth();
@@ -73,16 +76,16 @@ export default function StatsPage() {
 
   useEffect(() => {
     setLoading(true);
-    loadAll(selectedMonth);
-  }, [selectedMonth]);
+    loadAll(selectedMonth, selectedAccountId);
+  }, [selectedMonth, selectedAccountId]);
 
-  const loadAll = async (monthStr = selectedMonth) => {
+  const loadAll = async (monthStr = selectedMonth, accountId = selectedAccountId) => {
     try {
       const [mw, c, s, te] = await Promise.all([
-        statsService.monthlyWeekly(monthStr),
-        statsService.categoryBreakdown(monthStr),
-        statsService.dashboard(monthStr),
-        statsService.topExpenses(5, monthStr),
+        statsService.monthlyWeekly(monthStr, accountId),
+        statsService.categoryBreakdown(monthStr, accountId),
+        statsService.dashboard(monthStr, accountId),
+        statsService.topExpenses(5, monthStr, accountId),
       ]);
       setMonthlyWeekly(mw.data);
       setCategories(c.data);
@@ -112,7 +115,7 @@ export default function StatsPage() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      await statsService.exportCSV();
+      await statsService.exportCSV(selectedAccountId);
       toast.success('Export downloaded');
     } catch {
       toast.error('Export failed');
@@ -139,7 +142,7 @@ export default function StatsPage() {
         <div className="absolute inset-0 opacity-10 pointer-events-none bg-[radial-gradient(circle_at_top_right,var(--tw-gradient-stops))] from-white via-transparent to-transparent" />
 
         <div className="px-5 pt-4 relative z-10">
-          <div className="flex items-center justify-between mb-8">
+          <div className="flex items-center justify-between mb-4">
             <h1 className="text-[32px] font-black text-text tracking-tight">
               Statistics<span className="text-primary">.</span>
             </h1>
@@ -166,6 +169,8 @@ export default function StatsPage() {
               </button>
             </div>
           </div>
+
+          <AccountSelector className="mb-4" showManage={false} />
 
           <div className="flex items-center gap-3 mb-6 px-1">
             <ArrowUpRight className="w-8 h-8 text-danger" strokeWidth={3} />

@@ -53,6 +53,7 @@ const TABS = [
   { id: 'expense', label: 'Expenses', icon: TrendingDown, color: 'text-destructive' },
   { id: 'income', label: 'Income', icon: TrendingUp, color: 'text-emerald-600' },
   { id: 'transaction', label: 'Bills', icon: ArrowLeftRight, color: 'text-orange-500' },
+  { id: 'transfer', label: 'Transfers', icon: Icons.Repeat, color: 'text-primary' },
 ];
 
 // ─── Confirm Dialog ──────────────────────────────────────────────────────────
@@ -155,22 +156,62 @@ function SubmitRow({ loading, label, onClose }) {
 }
 
 
+function AccountField({ value, onChange, subAccounts, label = 'Account' }) {
+  if (!subAccounts || subAccounts.length === 0) return null;
+  return (
+    <div>
+      <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5 block">{label}</label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger className="w-full h-10 rounded-xl"><SelectValue placeholder="Select account" /></SelectTrigger>
+        <SelectContent className="rounded-xl">
+          {subAccounts.map((a) => (
+            <SelectItem key={a.id} value={a.id} className="rounded-lg">
+              <span className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: a.color || '#6366f1' }} />
+                <span>{a.name}</span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 // ─── Modals ─────────────────────────────────────────────────────────────
 
-function IncomeModal({ userId, editItem, onClose, onSaved }) {
+function IncomeModal({ userId, editItem, categories, subAccounts, defaultAccountId, onClose, onSaved }) {
+  const incomeCategories = categories.filter((c) => c.type === 'income');
+  const sourceOptions = incomeCategories.length > 0
+    ? incomeCategories
+    : INCOME_SOURCES.map((name) => ({ id: name, name, icon: 'banknote', color: '#22C55E' }));
   const [amount, setAmount] = useState(editItem ? String(editItem.amount) : '');
-  const [source, setSource] = useState(editItem?.source || 'Salary');
+  const [source, setSource] = useState(editItem?.source || sourceOptions[0]?.name || 'Salary');
+  const [accountId, setAccountId] = useState(editItem?.accountId || defaultAccountId || subAccounts[0]?.id || '');
   const [date, setDate] = useState(editItem ? format(new Date(editItem.date), 'yyyy-MM-dd') : TODAY());
   const [notes, setNotes] = useState(editItem?.notes || '');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!editItem && sourceOptions.length > 0 && !sourceOptions.some((c) => c.name === source)) {
+      setSource(sourceOptions[0].name);
+    }
+  }, [categories, editItem]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     const num = parseFloat(amount);
     if (!num || num <= 0) { toast.error('Enter a valid amount'); return; }
+    if (!source) { toast.error('Select a category'); return; }
     setLoading(true);
     try {
-      const data = { amount: num, source, date: new Date(date).toISOString(), notes: notes || null };
+      const data = {
+        amount: num,
+        source,
+        ...(accountId ? { accountId } : {}),
+        date: new Date(date).toISOString(),
+        notes: notes || null,
+      };
       if (editItem) {
         await adminService.updateIncome(userId, editItem.id, data);
         toast.success('Income updated');
@@ -190,14 +231,37 @@ function IncomeModal({ userId, editItem, onClose, onSaved }) {
     <ModalShell title={editItem ? 'Edit Income' : 'Add Income'} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <AmountField value={amount} onChange={setAmount} />
+        <AccountField value={accountId} onChange={setAccountId} subAccounts={subAccounts} />
         <div>
-          <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5 block">Source</label>
-          <Select value={source} onValueChange={setSource}>
-            <SelectTrigger className="w-full h-10 rounded-xl"><SelectValue /></SelectTrigger>
-            <SelectContent className="rounded-xl">
-              {INCOME_SOURCES.map(s => <SelectItem key={s} value={s} className="rounded-lg">{s}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">Category</label>
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
+            {sourceOptions.map((c) => {
+              const selected = source === c.name;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSource(c.name)}
+                  className={`flex flex-col items-center gap-2 p-2.5 rounded-xl border text-xs font-medium transition-all ${
+                    selected
+                      ? 'border-primary bg-primary/10 text-primary shadow-sm'
+                      : 'border-border text-muted-foreground hover:border-primary/40 hover:bg-muted/50'
+                  }`}
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center border transition-all"
+                    style={{
+                      backgroundColor: selected ? c.color : `${c.color}15`,
+                      borderColor: selected ? c.color : `${c.color}40`,
+                    }}
+                  >
+                    <CategoryIcon iconName={c.icon} style={{ color: selected ? '#fff' : c.color }} className="w-4 h-4" />
+                  </div>
+                  <span className="truncate w-full text-center">{c.name}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
         <DateField value={date} onChange={setDate} />
         <NotesField value={notes} onChange={setNotes} />
@@ -207,10 +271,11 @@ function IncomeModal({ userId, editItem, onClose, onSaved }) {
   );
 }
 
-function ExpenseModal({ userId, editItem, categories, onClose, onSaved }) {
+function ExpenseModal({ userId, editItem, categories, subAccounts, defaultAccountId, onClose, onSaved }) {
   const expenseCategories = categories.filter((c) => c.type === 'expense');
   const [amount, setAmount] = useState(editItem ? String(Math.abs(editItem.amount)) : '');
   const [categoryId, setCategoryId] = useState(editItem?.categoryId || expenseCategories[0]?.id || '');
+  const [accountId, setAccountId] = useState(editItem?.accountId || defaultAccountId || subAccounts[0]?.id || '');
   const [date, setDate] = useState(editItem ? format(new Date(editItem.date), 'yyyy-MM-dd') : TODAY());
   const [notes, setNotes] = useState(editItem?.notes || '');
   const [recurring, setRecurring] = useState(editItem?.recurring || false);
@@ -229,7 +294,14 @@ function ExpenseModal({ userId, editItem, categories, onClose, onSaved }) {
     if (!categoryId) { toast.error('Create/select a category first'); return; }
     setLoading(true);
     try {
-      const data = { amount: num, categoryId, date: new Date(date).toISOString(), notes: notes || null, recurring };
+      const data = {
+        amount: num,
+        categoryId,
+        ...(accountId ? { accountId } : {}),
+        date: new Date(date).toISOString(),
+        notes: notes || null,
+        recurring,
+      };
       if (editItem) {
         await adminService.updateExpense(userId, editItem.id, data);
         toast.success('Expense updated');
@@ -249,6 +321,7 @@ function ExpenseModal({ userId, editItem, categories, onClose, onSaved }) {
     <ModalShell title={editItem ? 'Edit Expense' : 'Add Expense'} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <AmountField value={amount} onChange={setAmount} />
+        <AccountField value={accountId} onChange={setAccountId} subAccounts={subAccounts} />
 
         <div>
           <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">Category</label>
@@ -295,10 +368,11 @@ function ExpenseModal({ userId, editItem, categories, onClose, onSaved }) {
   );
 }
 
-function BillModal({ userId, editItem, categories, onClose, onSaved }) {
+function BillModal({ userId, editItem, categories, subAccounts, defaultAccountId, onClose, onSaved }) {
   const [name, setName] = useState(editItem?.name || '');
   const [amount, setAmount] = useState(editItem ? String(editItem.amount) : '');
   const [type, setType] = useState(editItem?.type || 'to_pay');
+  const [accountId, setAccountId] = useState(editItem?.accountId || defaultAccountId || subAccounts[0]?.id || '');
   const [dueDate, setDueDate] = useState(editItem?.dueDate ? format(new Date(editItem.dueDate), 'yyyy-MM-dd') : '');
   const [categoryId, setCategoryId] = useState(editItem?.categoryId || '');
   const [notes, setNotes] = useState(editItem?.notes || '');
@@ -313,6 +387,7 @@ function BillModal({ userId, editItem, categories, onClose, onSaved }) {
     try {
       const data = {
         name: name.trim(), amount: num, type,
+        accountId: accountId || null,
         dueDate: dueDate ? new Date(dueDate).toISOString() : null,
         categoryId: categoryId || null,
         notes: notes || null,
@@ -341,6 +416,7 @@ function BillModal({ userId, editItem, categories, onClose, onSaved }) {
         </div>
 
         <AmountField value={amount} onChange={setAmount} />
+        <AccountField value={accountId} onChange={setAccountId} subAccounts={subAccounts} />
 
         <div>
           <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">Type</label>
@@ -380,6 +456,81 @@ function BillModal({ userId, editItem, categories, onClose, onSaved }) {
         <NotesField value={notes} onChange={setNotes} />
         <SubmitRow loading={loading} label={editItem ? 'Update Bill' : 'Add Bill'} onClose={onClose} />
       </form>
+    </ModalShell>
+  );
+}
+
+function TransferModal({ userId, editItem, subAccounts, defaultAccountId, onClose, onSaved }) {
+  const [amount, setAmount] = useState(editItem ? String(editItem.amount) : '');
+  const [fromAccountId, setFromAccountId] = useState(
+    editItem?.fromAccountId || defaultAccountId || subAccounts[0]?.id || ''
+  );
+  const [toAccountId, setToAccountId] = useState(
+    editItem?.toAccountId || subAccounts.find((a) => a.id !== (editItem?.fromAccountId || defaultAccountId || subAccounts[0]?.id))?.id || ''
+  );
+  const [date, setDate] = useState(editItem ? format(new Date(editItem.date), 'yyyy-MM-dd') : TODAY());
+  const [notes, setNotes] = useState(editItem?.notes || '');
+  const [loading, setLoading] = useState(false);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const num = parseFloat(amount);
+    if (!num || num <= 0) { toast.error('Enter a valid amount'); return; }
+    if (!fromAccountId || !toAccountId) { toast.error('Select both accounts'); return; }
+    if (fromAccountId === toAccountId) { toast.error('From and To accounts must be different'); return; }
+    setLoading(true);
+    try {
+      const data = {
+        fromAccountId,
+        toAccountId,
+        amount: num,
+        date: new Date(date).toISOString(),
+        notes: notes || null,
+      };
+      if (editItem) {
+        await adminService.updateTransfer(userId, editItem.id, data);
+        toast.success('Transfer updated');
+      } else {
+        await adminService.createTransfer(userId, data);
+        toast.success('Transfer recorded');
+      }
+      onSaved();
+    } catch (err) {
+      toast.error(err.message || 'Transfer failed');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <ModalShell title={editItem ? 'Edit Transfer' : 'Transfer Between Accounts'} onClose={onClose}>
+      {subAccounts.length < 2 ? (
+        <div className="py-8 text-center text-sm text-muted-foreground">
+          This customer needs at least 2 accounts before recording a transfer.
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <AmountField value={amount} onChange={setAmount} />
+          <AccountField label="From Account" value={fromAccountId} onChange={setFromAccountId} subAccounts={subAccounts} />
+          <div className="flex justify-center -my-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFromAccountId(toAccountId);
+                setToAccountId(fromAccountId);
+              }}
+            >
+              <ArrowLeftRight size={13} className="mr-1.5" /> Swap
+            </Button>
+          </div>
+          <AccountField label="To Account" value={toAccountId} onChange={setToAccountId} subAccounts={subAccounts} />
+          <DateField value={date} onChange={setDate} />
+          <NotesField value={notes} onChange={setNotes} />
+          <SubmitRow loading={loading} label={editItem ? 'Update Transfer' : 'Record Transfer'} onClose={onClose} />
+        </form>
+      )}
     </ModalShell>
   );
 }
@@ -425,19 +576,26 @@ export default function AddTransactionPage() {
   const accounts = useAdminStore((s) => s.accounts);
   const isAccountsLoaded = useAdminStore((s) => s.isAccountsLoaded);
   const selectedAccountId = useAdminStore((s) => s.selectedAccountId);
+  const selectedSubAccountId = useAdminStore((s) => s.selectedSubAccountId);
+  const setSelectedSubAccount = useAdminStore((s) => s.setSelectedSubAccount);
+  const refreshAccounts = useAdminStore((s) => s.refreshAccounts);
   const selectedIdx = accounts.findIndex((a) => a.id === selectedAccountId);
   const selectedAccount = selectedIdx >= 0 ? accounts[selectedIdx] : null;
+  const subAccounts = selectedAccount?.accounts || [];
+  const defaultSubAccountId = selectedSubAccountId !== 'all'
+    ? selectedSubAccountId
+    : (subAccounts.find((a) => a.isDefault)?.id || subAccounts[0]?.id || '');
   const selectedColor = selectedIdx >= 0 ? ACCOUNT_COLORS[selectedIdx % ACCOUNT_COLORS.length] : '#6366f1';
 
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get('tab');
-  const initialTab = (urlTab === 'expense' || urlTab === 'income' || urlTab === 'transaction') ? urlTab : 'expense';
+  const initialTab = (urlTab === 'expense' || urlTab === 'income' || urlTab === 'transaction' || urlTab === 'transfer') ? urlTab : 'expense';
 
   const [activeTab, setActiveTab] = useState(initialTab);
 
   useEffect(() => {
     const t = searchParams.get('tab');
-    if (t === 'expense' || t === 'income' || t === 'transaction') {
+    if (t === 'expense' || t === 'income' || t === 'transaction' || t === 'transfer') {
       setActiveTab(t);
     }
   }, [searchParams]);
@@ -456,6 +614,7 @@ export default function AddTransactionPage() {
   const [incomeData, setIncomeData] = useState([]);
   const [expenseData, setExpenseData] = useState([]);
   const [billData, setBillData] = useState([]);
+  const [transferData, setTransferData] = useState([]);
   const [categories, setCategories] = useState([]);
 
   const [loading, setLoading] = useState(false);
@@ -464,6 +623,7 @@ export default function AddTransactionPage() {
   const [incomeTotal, setIncomeTotal] = useState(0);
   const [expenseTotal, setExpenseTotal] = useState(0);
   const [billTotal, setBillTotal] = useState(0);
+  const [transferTotal, setTransferTotal] = useState(0);
 
   const page = parseInt(searchParams.get('page')) || 1;
   const pageSize = parseInt(searchParams.get('pageSize')) || 10;
@@ -514,31 +674,38 @@ export default function AddTransactionPage() {
   useEffect(() => {
     if (!selectedAccountId) return;
     loadTabData();
-  }, [selectedAccountId, activeTab, page, pageSize, search, filterCategory, filterSource, filterType, dateRange]);
+  }, [selectedAccountId, selectedSubAccountId, activeTab, page, pageSize, search, filterCategory, filterSource, filterType, dateRange]);
 
   async function loadTabData() {
     setLoading(true);
     try {
       const startDate = dateRange?.[0] ? dateRange[0].toISOString() : undefined;
       const endDate = dateRange?.[1] ? dateRange[1].toISOString() : undefined;
+      const accountId = selectedSubAccountId !== 'all' ? selectedSubAccountId : undefined;
 
       if (activeTab === 'income') {
         const r = await adminService.userIncomes(selectedAccountId, {
-          page, limit: pageSize, search,
+          page, limit: pageSize, search, accountId,
           source: filterSource === 'all' ? undefined : filterSource, startDate, endDate
         });
         setIncomeData(r.items || []);
         setIncomeTotal(r.total || 0);
       } else if (activeTab === 'expense') {
         const r = await adminService.userExpenses(selectedAccountId, {
-          page, limit: pageSize, search,
+          page, limit: pageSize, search, accountId,
           categoryId: filterCategory === 'all' ? undefined : filterCategory, startDate, endDate
         });
         setExpenseData(r.items || []);
         setExpenseTotal(r.total || 0);
+      } else if (activeTab === 'transfer') {
+        const r = await adminService.userTransfers(selectedAccountId, {
+          page, limit: pageSize, search, accountId, startDate, endDate
+        });
+        setTransferData(r.items || []);
+        setTransferTotal(r.total || 0);
       } else {
         const r = await adminService.userTransactions(selectedAccountId, {
-          page, limit: pageSize, search,
+          page, limit: pageSize, search, accountId,
           type: filterType === 'all' ? undefined : filterType, startDate, endDate
         });
         setBillData(r.items || []);
@@ -561,6 +728,7 @@ export default function AddTransactionPage() {
   function handleSaved() {
     setModal(null);
     loadTabData();
+    refreshAccounts().catch(() => {});
   }
 
   async function handleDelete() {
@@ -573,11 +741,15 @@ export default function AddTransactionPage() {
       } else if (confirm.type === 'expense') {
         await adminService.deleteExpense(selectedAccountId, confirm.id);
         toast.success('Expense deleted');
+      } else if (confirm.type === 'transfer') {
+        await adminService.deleteTransfer(selectedAccountId, confirm.id);
+        toast.success('Transfer deleted');
       } else {
         await adminService.deleteTransaction(selectedAccountId, confirm.id);
         toast.success('Bill deleted');
       }
       loadTabData();
+      refreshAccounts().catch(() => {});
     } catch (err) {
       toast.error(err.message || 'Delete failed');
     } finally {
@@ -591,10 +763,27 @@ export default function AddTransactionPage() {
       await adminService.completeTransaction(selectedAccountId, id);
       toast.success('Bill marked as completed');
       loadTabData();
+      refreshAccounts().catch(() => {});
     } catch (err) {
       toast.error(err.message || 'Failed');
     }
   }
+
+  const renderAccountPill = (acc) =>
+    acc ? (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700">
+        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: acc.color || '#6366f1' }} />
+        <span>{acc.name}</span>
+      </span>
+    ) : (
+      <span className="text-muted-foreground">—</span>
+    );
+
+  const incomeCategories = categories.filter((c) => c.type === 'income');
+  const expenseCategories = categories.filter((c) => c.type === 'expense');
+  const incomeFilterOptions = incomeCategories.length > 0
+    ? incomeCategories
+    : INCOME_SOURCES.map((name) => ({ id: name, name, icon: 'banknote', color: '#22C55E' }));
 
   // Column definitions
   const incomeColumns = [
@@ -603,8 +792,25 @@ export default function AddTransactionPage() {
       render: (v) => <span className="text-muted-foreground whitespace-nowrap">{format(new Date(v), 'MMM d, yyyy')}</span>
     },
     {
-      title: 'Source', dataIndex: 'source', key: 'source',
-      render: (v) => <Tag color="green" className="bg-emerald-50 text-emerald-700 border-emerald-200">{v}</Tag>
+      title: 'Account', dataIndex: 'account', key: 'account',
+      render: renderAccountPill
+    },
+    {
+      title: 'Category', dataIndex: 'source', key: 'source',
+      render: (v) => {
+        const cat = incomeCategories.find((c) => c.name.toLowerCase() === String(v || '').toLowerCase());
+        if (!cat) {
+          return <Tag color="green" className="bg-emerald-50 text-emerald-700 border-emerald-200">{v}</Tag>;
+        }
+        return (
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-md flex items-center justify-center border shrink-0" style={{ backgroundColor: `${cat.color}15`, borderColor: `${cat.color}40` }}>
+              <CategoryIcon iconName={cat.icon} style={{ color: cat.color }} className="w-3.5 h-3.5" />
+            </div>
+            <span className="font-medium">{v}</span>
+          </div>
+        );
+      }
     },
     {
       title: 'Notes', dataIndex: 'notes', key: 'notes',
@@ -626,6 +832,10 @@ export default function AddTransactionPage() {
       render: (v) => <span className="text-muted-foreground whitespace-nowrap">{format(new Date(v), 'MMM d, yyyy')}</span>
     },
     {
+      title: 'Account', dataIndex: 'account', key: 'account',
+      render: renderAccountPill
+    },
+    {
       title: 'Category', dataIndex: 'category', key: 'category',
       render: (c) => (
         <div className="flex items-center gap-2">
@@ -640,7 +850,6 @@ export default function AddTransactionPage() {
       title: 'Notes', dataIndex: 'notes', key: 'notes',
       render: (v) => <span className="text-muted-foreground">{v || '—'}</span>
     },
-
     {
       title: 'Amount', dataIndex: 'amount', key: 'amount', align: 'right',
       render: (v) => <AmountDisplay amount={-v} size="sm" />
@@ -655,6 +864,10 @@ export default function AddTransactionPage() {
     {
       title: 'Name', dataIndex: 'name', key: 'name',
       render: (v) => <span className="font-semibold">{v}</span>
+    },
+    {
+      title: 'Account', dataIndex: 'account', key: 'account',
+      render: renderAccountPill
     },
     {
       title: 'Type', dataIndex: 'type', key: 'type',
@@ -681,6 +894,33 @@ export default function AddTransactionPage() {
     {
       title: '', key: 'action', align: 'right',
       render: (_, item) => <ActionButtons item={item} onComplete={handleComplete} onEdit={(i) => setModal({ type: 'transaction', item: i })} onDelete={(id) => setConfirm({ type: 'transaction', id })} />
+    }
+  ];
+
+  const transferColumns = [
+    {
+      title: 'Date', dataIndex: 'date', key: 'date',
+      render: (v) => <span className="text-muted-foreground whitespace-nowrap">{format(new Date(v), 'MMM d, yyyy')}</span>
+    },
+    {
+      title: 'From', dataIndex: 'fromAccount', key: 'fromAccount',
+      render: renderAccountPill
+    },
+    {
+      title: 'To', dataIndex: 'toAccount', key: 'toAccount',
+      render: renderAccountPill
+    },
+    {
+      title: 'Notes', dataIndex: 'notes', key: 'notes',
+      render: (v) => <span className="text-muted-foreground">{v || '—'}</span>
+    },
+    {
+      title: 'Amount', dataIndex: 'amount', key: 'amount', align: 'right',
+      render: (v) => <span className="font-bold text-primary tabular-nums">{formatINR(v)}</span>
+    },
+    {
+      title: '', key: 'action', align: 'right',
+      render: (_, item) => <ActionButtons item={item} onEdit={(i) => setModal({ type: 'transfer', item: i })} onDelete={(id) => setConfirm({ type: 'transfer', id })} />
     }
   ];
 
@@ -732,15 +972,15 @@ export default function AddTransactionPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Transactions</h1>
-            <p className="text-sm text-muted-foreground mt-0.5">{selectedAccount.name} — manage income, expenses & bills</p>
+            <p className="text-sm text-muted-foreground mt-0.5">{selectedAccount.name} — manage income, expenses, bills & transfers</p>
           </div>
         </div>
         <Button
-          onClick={() => setModal({ type: activeTab === 'income' ? 'income' : activeTab === 'expense' ? 'expense' : 'transaction' })}
+          onClick={() => setModal({ type: activeTab === 'income' ? 'income' : activeTab === 'expense' ? 'expense' : activeTab === 'transfer' ? 'transfer' : 'transaction' })}
           className="flex items-center gap-2 shrink-0"
         >
           <Plus size={16} />
-          <span>Add {activeTab === 'income' ? 'Income' : activeTab === 'expense' ? 'Expense' : 'Bill'}</span>
+          <span>Add {activeTab === 'income' ? 'Income' : activeTab === 'expense' ? 'Expense' : activeTab === 'transfer' ? 'Transfer' : 'Bill'}</span>
         </Button>
       </div>
 
@@ -769,7 +1009,7 @@ export default function AddTransactionPage() {
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               type="search"
-              placeholder={`Search ${activeTab === 'income' ? 'income' : activeTab === 'expense' ? 'expenses' : 'bills'}…`}
+              placeholder={`Search ${activeTab === 'income' ? 'income' : activeTab === 'expense' ? 'expenses' : activeTab === 'transfer' ? 'transfers' : 'bills'}…`}
               className="pl-9 bg-white border-gray-200"
               value={search}
               onChange={(e) => { setSearch(e.target.value); resetPagination(); }}
@@ -777,12 +1017,37 @@ export default function AddTransactionPage() {
           </div>
 
           <div className="flex items-center gap-3 w-full sm:w-auto overflow-x-auto">
+            {subAccounts.length > 0 && (
+              <Select value={selectedSubAccountId} onValueChange={(v) => { setSelectedSubAccount(v); resetPagination(); }}>
+                <SelectTrigger className="w-[155px] bg-white border-gray-200"><SelectValue placeholder="All Accounts" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Accounts</SelectItem>
+                  {subAccounts.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      <span className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: a.color || '#6366f1' }} />
+                        <span>{a.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             {activeTab === 'income' && (
               <Select value={filterSource} onValueChange={(v) => { setFilterSource(v); resetPagination(); }}>
-                <SelectTrigger className="w-[140px] bg-white border-gray-200"><SelectValue placeholder="All Sources" /></SelectTrigger>
+                <SelectTrigger className="w-[160px] bg-white border-gray-200"><SelectValue placeholder="All Categories" /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Sources</SelectItem>
-                  {INCOME_SOURCES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  <SelectItem value="all">All Categories</SelectItem>
+                  {incomeFilterOptions.map(c => (
+                    <SelectItem key={c.id} value={c.name} className="rounded-lg">
+                      <span className="flex items-center gap-2">
+                        <span className="w-4 h-4 rounded-md flex items-center justify-center shrink-0" style={{ backgroundColor: `${c.color}15` }}>
+                          <CategoryIcon iconName={c.icon} style={{ color: c.color }} className="w-2.5 h-2.5" />
+                        </span>
+                        <span>{c.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             )}
@@ -791,7 +1056,7 @@ export default function AddTransactionPage() {
                 <SelectTrigger className="w-[160px] bg-white border-gray-200"><SelectValue placeholder="All Categories" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Categories</SelectItem>
-                  {categories.map(c => (
+                  {expenseCategories.map(c => (
                     <SelectItem key={c.id} value={c.id} className="rounded-lg">
                       <span className="flex items-center gap-2">
                         <span className="w-4 h-4 rounded-md flex items-center justify-center shrink-0" style={{ backgroundColor: `${c.color}15` }}>
@@ -892,6 +1157,30 @@ export default function AddTransactionPage() {
             }}
           />
         )}
+        {activeTab === 'transfer' && (
+          <Table
+            columns={transferColumns}
+            dataSource={transferData}
+            rowKey="id"
+            loading={loading}
+            size="small"
+            pagination={{
+              current: page,
+              pageSize,
+              total: transferTotal,
+              onChange: (p, sz) => {
+                setSearchParams((prev) => {
+                  prev.set('page', p);
+                  if (sz !== 10) prev.set('pageSize', sz);
+                  else prev.delete('pageSize');
+                  return prev;
+                });
+              },
+              showSizeChanger: true,
+              pageSizeOptions: ['10', '20', '50', '100']
+            }}
+          />
+        )}
       </div>
 
       {/* Modals */}
@@ -899,6 +1188,9 @@ export default function AddTransactionPage() {
         <IncomeModal
           userId={selectedAccountId}
           editItem={modal.item}
+          categories={categories}
+          subAccounts={subAccounts}
+          defaultAccountId={defaultSubAccountId}
           onClose={() => setModal(null)}
           onSaved={handleSaved}
         />
@@ -908,6 +1200,8 @@ export default function AddTransactionPage() {
           userId={selectedAccountId}
           editItem={modal.item}
           categories={categories}
+          subAccounts={subAccounts}
+          defaultAccountId={defaultSubAccountId}
           onClose={() => setModal(null)}
           onSaved={handleSaved}
         />
@@ -917,6 +1211,18 @@ export default function AddTransactionPage() {
           userId={selectedAccountId}
           editItem={modal.item}
           categories={categories}
+          subAccounts={subAccounts}
+          defaultAccountId={defaultSubAccountId}
+          onClose={() => setModal(null)}
+          onSaved={handleSaved}
+        />
+      )}
+      {modal?.type === 'transfer' && (
+        <TransferModal
+          userId={selectedAccountId}
+          editItem={modal.item}
+          subAccounts={subAccounts}
+          defaultAccountId={defaultSubAccountId}
           onClose={() => setModal(null)}
           onSaved={handleSaved}
         />

@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, CheckCircle2, Circle, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { transactionService } from '../services/transaction.service';
+import useAccountStore from '../store/useAccountStore';
+import AccountSelector from '../components/ui/AccountSelector';
 import { getIcon } from '../components/ui/CategoryGrid';
 import EmptyState from '../components/ui/EmptyState';
 import { CardSkeleton } from '../components/ui/SkeletonLoader';
@@ -10,6 +12,8 @@ import { format } from 'date-fns';
 
 export default function BillsPage() {
   const navigate = useNavigate();
+  const selectedAccountId = useAccountStore((s) => s.selectedAccountId);
+  const fetchAccounts = useAccountStore((s) => s.fetchAccounts);
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('to_pay');
@@ -20,12 +24,14 @@ export default function BillsPage() {
 
   useEffect(() => {
     loadTransactions();
-  }, []);
+  }, [selectedAccountId]);
 
   const loadTransactions = async () => {
     try {
       setLoading(true);
-      const res = await transactionService.list({ limit: 100 });
+      const params = { limit: 100 };
+      if (selectedAccountId && selectedAccountId !== 'all') params.accountId = selectedAccountId;
+      const res = await transactionService.list(params);
       setTransactions(res.items);
     } catch {
       toast.error('Failed to load bills');
@@ -48,8 +54,9 @@ export default function BillsPage() {
     if (!confirmBill) return;
     setCompleting(true);
     try {
-      const { transaction } = await transactionService.complete(confirmBill.id);
+      const { transaction } = await transactionService.complete(confirmBill.id, confirmBill.accountId);
       setTransactions((prev) => prev.map((t) => (t.id === confirmBill.id ? transaction : t)));
+      fetchAccounts();
       const action = confirmBill.type === 'to_pay' ? 'Expense' : 'Income';
       toast.success(`Bill completed! Added as ${action}.`);
       setConfirmBill(null);
@@ -87,6 +94,7 @@ export default function BillsPage() {
         </div>
 
         {/* Scrollable pill filter */}
+        <AccountSelector className="pb-3" showManage={false} />
         <div className="flex gap-2 overflow-x-auto pb-4 hide-scrollbar">
           {tabs.map((t) => (
             <button
@@ -164,9 +172,10 @@ export default function BillsPage() {
 
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-bold text-text truncate tracking-tight">{item.name}</p>
-                        <p className="text-[11px] font-medium text-text-muted opacity-60 mt-0.5">
+                        <p className="text-[11px] font-medium text-text-muted opacity-60 mt-0.5 truncate">
                           {item.category?.name ? `${item.category.name} · ` : ''}
                           {item.dueDate ? `Due ${format(new Date(item.dueDate), 'MMM d')}` : 'No due date'}
+                          {selectedAccountId === 'all' && item.account?.name ? ` · ${item.account.name}` : ''}
                         </p>
                       </div>
                     </div>

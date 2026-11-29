@@ -4,6 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { transactionService } from '../services/transaction.service';
 import { categoryService } from '../services/category.service';
+import useAccountStore from '../store/useAccountStore';
 import Button from '../components/ui/Button';
 import CategoryGrid from '../components/ui/CategoryGrid';
 import { format } from 'date-fns';
@@ -14,10 +15,15 @@ export default function AddBillPage() {
   const editId = searchParams.get('edit');
   const defaultType = searchParams.get('type') || 'to_pay';
 
+  const accounts = useAccountStore((s) => s.accounts);
+  const fetchAccounts = useAccountStore((s) => s.fetchAccounts);
+  const getDefaultAccountId = useAccountStore((s) => s.getDefaultAccountId);
+
   const [type, setType] = useState(defaultType);
   const [amount, setAmount] = useState('0');
   const [name, setName] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [accountId, setAccountId] = useState(() => getDefaultAccountId());
   const [dueDate, setDueDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [notes, setNotes] = useState('');
   const [categories, setCategories] = useState([]);
@@ -35,6 +41,12 @@ export default function AddBillPage() {
   }, [type]);
 
   useEffect(() => {
+    if (!editId && !accountId && accounts.length > 0) {
+      setAccountId(getDefaultAccountId());
+    }
+  }, [accounts, editId]);
+
+  useEffect(() => {
     if (editId) {
       transactionService.getById(editId).then((res) => {
         const t = res.transaction;
@@ -42,6 +54,7 @@ export default function AddBillPage() {
         setAmount(String(t.amount));
         setName(t.name);
         setCategoryId(t.categoryId || '');
+        if (t.accountId) setAccountId(t.accountId);
         setDueDate(t.dueDate ? format(new Date(t.dueDate), 'yyyy-MM-dd') : '');
         setNotes(t.notes || '');
       });
@@ -66,6 +79,7 @@ export default function AddBillPage() {
         name: name.trim(),
         amount: numAmount,
         categoryId: categoryId || null,
+        accountId: accountId || null,
         dueDate: dueDate || null,
         notes: notes || null,
       };
@@ -77,6 +91,7 @@ export default function AddBillPage() {
         await transactionService.create(data);
         toast.success('Bill added');
       }
+      fetchAccounts();
       navigate(-1);
     } catch (err) {
       toast.error(err.message || 'Failed to save bill');
@@ -178,6 +193,24 @@ export default function AddBillPage() {
           columns={5}
         />
       </div>
+
+      {/* Account */}
+      {accounts.length > 0 && (
+        <div className="px-5 pb-3">
+          <div className="flex items-center justify-between p-3.5 bg-surface-alt rounded-xl">
+            <span className="text-sm font-medium text-text">Account</span>
+            <select
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              className="bg-transparent text-sm font-semibold text-text text-right outline-none"
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
       {/* Due Date */}
       <div className="px-5 pb-3">

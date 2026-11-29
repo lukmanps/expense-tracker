@@ -5,11 +5,13 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
+    "test": "node --test tests",
     "build": "npx prisma generate && npx prisma migrate deploy && node src/db/seed.js",
     "db:generate": "npx prisma generate",
     "db:migrate": "npx prisma migrate dev",
     "db:push": "npx prisma db push",
     "db:seed": "node src/db/seed.js",
+    "db:consolidate": "node src/db/consolidate-users-to-accounts.js",
     "db:studio": "npx prisma studio"
   },
   "keywords": [],

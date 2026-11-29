@@ -3,47 +3,44 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { incomeService } from '../services/income.service';
-import Card from '../components/ui/Card';
+import { categoryService } from '../services/category.service';
+import useAccountStore from '../store/useAccountStore';
+import AccountSelector from '../components/ui/AccountSelector';
 import FilterChips from '../components/ui/FilterChips';
 import EmptyState from '../components/ui/EmptyState';
 import SwipeableRow from '../components/ui/SwipeableRow';
 import { CardSkeleton } from '../components/ui/SkeletonLoader';
+import { getIcon } from '../components/ui/CategoryGrid';
 import { useDebounce } from '../hooks/useDebounce';
 import { format } from 'date-fns';
-import { Banknote, Laptop, Gift, TrendingUp, PlusCircle } from 'lucide-react';
-
-const sourceIcons = {
-  'Salary': Banknote,
-  'Freelance': Laptop,
-  'Gift': Gift,
-  'Investment': TrendingUp,
-};
-
-const sourceFilters = [
-  { value: 'all', label: 'All' },
-  { value: 'Salary', label: 'Salary' },
-  { value: 'Freelance', label: 'Freelance' },
-  { value: 'Gift', label: 'Gift' },
-  { value: 'Investment', label: 'Investment' },
-];
 
 export default function IncomePage() {
   const navigate = useNavigate();
+  const selectedAccountId = useAccountStore((s) => s.selectedAccountId);
+  const fetchAccounts = useAccountStore((s) => s.fetchAccounts);
   const [incomes, setIncomes] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [selectedSource, setSelectedSource] = useState('all');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const debouncedSearch = useDebounce(search);
 
   useEffect(() => {
+    categoryService.list('income')
+      .then((res) => setCategories(res.categories || []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     loadIncomes();
-  }, [selectedSource, debouncedSearch]);
+  }, [selectedSource, debouncedSearch, selectedAccountId]);
 
   const loadIncomes = async () => {
     try {
       setLoading(true);
       const params = {};
       if (selectedSource !== 'all') params.source = selectedSource;
+      if (selectedAccountId && selectedAccountId !== 'all') params.accountId = selectedAccountId;
       if (debouncedSearch) params.search = debouncedSearch;
       const result = await incomeService.list(params);
       setIncomes(result.items);
@@ -58,11 +55,24 @@ export default function IncomePage() {
     try {
       await incomeService.delete(id);
       setIncomes((prev) => prev.filter((i) => i.id !== id));
+      fetchAccounts();
       toast.success('Income deleted');
     } catch {
       toast.error('Failed to delete');
     }
   };
+
+  const sourceFilters = [
+    { value: 'all', label: 'All' },
+    ...(categories.length > 0
+      ? categories.map((c) => ({ value: c.name, label: c.name }))
+      : [
+          { value: 'Salary', label: 'Salary' },
+          { value: 'Freelance', label: 'Freelance' },
+          { value: 'Gift', label: 'Gift' },
+          { value: 'Investment', label: 'Investment' },
+        ]),
+  ];
 
   return (
     <div className="animate-fade-in">
@@ -78,6 +88,8 @@ export default function IncomePage() {
             <Plus className="w-6 h-6 text-text" />
           </button>
         </div>
+
+        <AccountSelector className="mb-3" showManage={false} />
 
         <div className="relative mb-3">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
@@ -99,7 +111,9 @@ export default function IncomePage() {
           <EmptyState title="No income recorded" description="Add your first income entry" />
         ) : (
           incomes.map((income) => {
-            const SourceIcon = sourceIcons[income.source] || PlusCircle;
+            const cat = categories.find((c) => c.name.toLowerCase() === String(income.source || '').toLowerCase());
+            const SourceIcon = getIcon(cat?.icon || 'banknote');
+            const color = cat?.color || '#22C55E';
             return (
               <SwipeableRow
                 key={income.id}
@@ -108,13 +122,17 @@ export default function IncomePage() {
               >
                 <div className="py-2.5">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-success/10 flex-shrink-0 group-active:scale-95 transition-transform">
-                      <SourceIcon className="w-5 h-5 text-success" />
+                    <div
+                      className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 group-active:scale-95 transition-transform"
+                      style={{ backgroundColor: `${color}18` }}
+                    >
+                      <SourceIcon className="w-5 h-5" style={{ color }} />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-text">{income.source}</p>
                       <p className="text-xs text-text-muted truncate">
                         {income.notes || format(new Date(income.date), 'MMM d, yyyy')}
+                        {selectedAccountId === 'all' && income.account?.name ? ` · ${income.account.name}` : ''}
                       </p>
                     </div>
                     <p className="text-sm font-semibold text-success flex-shrink-0 tabular-nums">
