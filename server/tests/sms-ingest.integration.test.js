@@ -28,6 +28,11 @@ function createInMemoryPrisma() {
       if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
         if ('not' in v) return row[k] !== v.not;
         if ('in' in v) return v.in.includes(row[k]);
+        if ('equals' in v) {
+          return v.mode === 'insensitive'
+            ? String(row[k] ?? '').toLowerCase() === String(v.equals).toLowerCase()
+            : row[k] === v.equals;
+        }
         if ('contains' in v) {
           const hay = String(row[k] || '').toLowerCase();
           return hay.includes(String(v.contains).toLowerCase());
@@ -519,4 +524,34 @@ test('Integration: Apple Shortcut body (message, sender, receivedAt as iOS date 
     },
   });
   assert.equal(res2.statusCode, 201);
+});
+
+test('Integration: Duplicate detection uses only the Ref number', async () => {
+  const { app, prismaMock, tokenA } = await setupAppAndUsers();
+  const ingest = (message) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/sms/ingest',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { message },
+    });
+
+  const first = await ingest(
+    'Debited Rs 100.00 from a/c X3454 on 30Nov26 11:12 via UPI to CAFE. Ref 800000000001.Bal Rs 1000.00. -Federal Bank'
+  );
+  assert.equal(first.statusCode, 201);
+
+  // Same Ref with a different account, amount and wording is still a duplicate
+  const sameRef = await ingest(
+    'Debited Rs 999.00 from a/c X9999 on 01Dec26 09:00 via IMPS to SHOP. Ref 800000000001.Bal Rs 5.00. -Federal Bank'
+  );
+  assert.equal(sameRef.statusCode, 200);
+  assert.equal(sameRef.json().data.status, 'duplicate');
+
+  // Identical details with a different Ref is a new transaction
+  const newRef = await ingest(
+    'Debited Rs 100.00 from a/c X3454 on 30Nov26 11:12 via UPI to CAFE. Ref 800000000002.Bal Rs 1000.00. -Federal Bank'
+  );
+  assert.equal(newRef.statusCode, 201);
+  assert.equal(prismaMock._store.smsEvents.length, 2);
 });

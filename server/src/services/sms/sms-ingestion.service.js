@@ -187,8 +187,6 @@ export async function ingestSms({
       const existing = await findDuplicateSmsEvent(tx, {
         userId,
         dedupeKey,
-        bank: parsed.bank,
-        accountLast4: parsed.accountLast4,
         reference: parsed.reference,
       });
 

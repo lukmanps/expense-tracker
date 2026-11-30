@@ -107,6 +107,13 @@ test('6. Missing reference number still parses and creates deterministic fallbac
   assert.ok(key1.startsWith('fp:federal_bank:3454:debit:320:'));
 });
 
+test('7b. Dedupe key with a reference depends only on the reference', () => {
+  const a = computeDedupeKey({ bank: 'Federal Bank', accountLast4: '3454', reference: 'abc123', amount: 10 });
+  const b = computeDedupeKey({ bank: 'Other Bank', accountLast4: '9999', reference: ' ABC123 ', amount: 99 });
+  assert.equal(a, 'ref:ABC123');
+  assert.equal(a, b);
+});
+
 test('10. Incorrect or missing dates are handled safely without using receipt date', () => {
   const invalidDateSms =
     'Debited Rs 150.00 from a/c X3454 on 31Feb26 21:03 via UPI to TEST. Ref 99998888. Bal Rs 1000.00 -Federal Bank';
