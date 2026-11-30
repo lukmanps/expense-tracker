@@ -61,7 +61,7 @@ export async function buildApp(options = {}) {
   await fastify.register(accountRoutes, { prefix: '/api/accounts' });
   await fastify.register(transferRoutes, { prefix: '/api/transfers' });
   await fastify.register(adminRoutes, { prefix: '/api/admin' });
-  await fastify.register(smsRoutes, { prefix: '/api/v1/sms', prismaClient });
+  await fastify.register(smsRoutes, { prefix: '/api/sms', prismaClient });
 
   return fastify;
 }

@@ -194,13 +194,13 @@ async function setupAppAndUsers() {
 
   const devARes = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/devices',
+    url: '/api/sms/devices',
     headers: { authorization: `Bearer ${jwtA}` },
     payload: { name: 'User A iPhone', deviceId: 'iphone-a' },
   });
   const devBRes = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/devices',
+    url: '/api/sms/devices',
     headers: { authorization: `Bearer ${jwtB}` },
     payload: { name: 'User B iPhone', deviceId: 'iphone-b' },
   });
@@ -227,7 +227,7 @@ test('Integration: SMS ingestion stages entry without creating Expense until use
 
   const res1 = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload,
   });
@@ -247,7 +247,7 @@ test('Integration: SMS ingestion stages entry without creating Expense until use
   // Duplicate submission returns duplicate and does not add another SmsEvent
   const res2 = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload,
   });
@@ -264,7 +264,7 @@ test('Integration: SMS ingestion stages entry without creating Expense until use
   // User lists, edits, and accepts the staged automated entry
   const listRes = await app.inject({
     method: 'GET',
-    url: '/api/v1/sms/events?status=pending',
+    url: '/api/sms/events?status=pending',
     headers: { authorization: `Bearer ${jwtA}` },
   });
   assert.equal(listRes.statusCode, 200);
@@ -273,7 +273,7 @@ test('Integration: SMS ingestion stages entry without creating Expense until use
 
   const editRes = await app.inject({
     method: 'PATCH',
-    url: `/api/v1/sms/events/${eventId}`,
+    url: `/api/sms/events/${eventId}`,
     headers: { authorization: `Bearer ${jwtA}` },
     payload: { amount: 120, categoryId: 'food-default', notes: 'Lunch with Althaf' },
   });
@@ -282,7 +282,7 @@ test('Integration: SMS ingestion stages entry without creating Expense until use
 
   const acceptRes = await app.inject({
     method: 'POST',
-    url: `/api/v1/sms/events/${eventId}/accept`,
+    url: `/api/sms/events/${eventId}/accept`,
     headers: { authorization: `Bearer ${jwtA}` },
     payload: {},
   });
@@ -298,7 +298,7 @@ test('Integration: SMS ingestion stages entry without creating Expense until use
   // Cannot accept the same entry twice
   const secondAccept = await app.inject({
     method: 'POST',
-    url: `/api/v1/sms/events/${eventId}/accept`,
+    url: `/api/sms/events/${eventId}/accept`,
     headers: { authorization: `Bearer ${jwtA}` },
     payload: {},
   });
@@ -312,7 +312,7 @@ test('Integration: Accepting credit creates Income; refund/reversal/transfer req
 
   const creditIngest = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload: {
       message: 'Credited Rs 5000.00 to a/c X3454 on 23Nov26 10:00 via NEFT from ACME. Ref CR1001. Bal Rs 93057.28 -Federal Bank',
@@ -324,7 +324,7 @@ test('Integration: Accepting credit creates Income; refund/reversal/transfer req
   const creditEventId = creditIngest.json().data.eventId;
   const creditAccept = await app.inject({
     method: 'POST',
-    url: `/api/v1/sms/events/${creditEventId}/accept`,
+    url: `/api/sms/events/${creditEventId}/accept`,
     headers: { authorization: `Bearer ${jwtA}` },
     payload: { categoryId: 'salary-default' },
   });
@@ -336,7 +336,7 @@ test('Integration: Accepting credit creates Income; refund/reversal/transfer req
   // Refund cannot be accepted into Income/Expense without changing type
   const refundIngest = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload: {
       message: 'Refund of Rs 200.00 credited to a/c X3454 on 24Nov26 12:00 via UPI. Ref RF2001. Bal Rs 93257.28 -Federal Bank',
@@ -345,7 +345,7 @@ test('Integration: Accepting credit creates Income; refund/reversal/transfer req
   const refundEventId = refundIngest.json().data.eventId;
   const refundAccept = await app.inject({
     method: 'POST',
-    url: `/api/v1/sms/events/${refundEventId}/accept`,
+    url: `/api/sms/events/${refundEventId}/accept`,
     headers: { authorization: `Bearer ${jwtA}` },
     payload: {},
   });
@@ -355,7 +355,7 @@ test('Integration: Accepting credit creates Income; refund/reversal/transfer req
   // User can delete an unwanted automated entry
   const delRes = await app.inject({
     method: 'DELETE',
-    url: `/api/v1/sms/events/${refundEventId}`,
+    url: `/api/sms/events/${refundEventId}`,
     headers: { authorization: `Bearer ${jwtA}` },
   });
   assert.equal(delRes.statusCode, 204);
@@ -369,14 +369,14 @@ test('Integration: Invalid auth, token revocation, regeneration, and validation 
 
   const noAuth = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     payload: { message: 'hello' },
   });
   assert.equal(noAuth.statusCode, 401);
 
   const badAuth = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: 'Bearer xps_sms_invalidtoken' },
     payload: { message: 'hello' },
   });
@@ -384,7 +384,7 @@ test('Integration: Invalid auth, token revocation, regeneration, and validation 
 
   const emptyBody = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload: { message: '   ' },
   });
@@ -392,7 +392,7 @@ test('Integration: Invalid auth, token revocation, regeneration, and validation 
 
   const unknownRes = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload: { message: 'Your OTP is 123456' },
   });
@@ -401,14 +401,14 @@ test('Integration: Invalid auth, token revocation, regeneration, and validation 
 
   const crossRevoke = await app.inject({
     method: 'DELETE',
-    url: `/api/v1/sms/devices/${deviceAId}`,
+    url: `/api/sms/devices/${deviceAId}`,
     headers: { authorization: `Bearer ${jwtB}` },
   });
   assert.equal(crossRevoke.statusCode, 404);
 
   const regenRes = await app.inject({
     method: 'POST',
-    url: `/api/v1/sms/devices/${deviceAId}/regenerate`,
+    url: `/api/sms/devices/${deviceAId}/regenerate`,
     headers: { authorization: `Bearer ${jwtA}` },
   });
   assert.equal(regenRes.statusCode, 200);
@@ -416,7 +416,7 @@ test('Integration: Invalid auth, token revocation, regeneration, and validation 
 
   const oldTokenUse = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload: { message: 'Your OTP is 654321' },
   });
@@ -424,14 +424,14 @@ test('Integration: Invalid auth, token revocation, regeneration, and validation 
 
   const revokeRes = await app.inject({
     method: 'DELETE',
-    url: `/api/v1/sms/devices/${deviceAId}`,
+    url: `/api/sms/devices/${deviceAId}`,
     headers: { authorization: `Bearer ${jwtA}` },
   });
   assert.equal(revokeRes.statusCode, 200);
 
   const revokedUse = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${newTokenA}` },
     payload: { message: 'Your OTP is 654321' },
   });
@@ -448,13 +448,13 @@ test('Integration: Multi-user isolation allows identical bank reference across d
 
   const resA = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenA}` },
     payload: { message: sms },
   });
   const resB = await app.inject({
     method: 'POST',
-    url: '/api/v1/sms/ingest',
+    url: '/api/sms/ingest',
     headers: { authorization: `Bearer ${tokenB}` },
     payload: { message: sms },
   });
@@ -464,13 +464,13 @@ test('Integration: Multi-user isolation allows identical bank reference across d
 
   await app.inject({
     method: 'POST',
-    url: `/api/v1/sms/events/${resA.json().data.eventId}/accept`,
+    url: `/api/sms/events/${resA.json().data.eventId}/accept`,
     headers: { authorization: `Bearer ${jwtA}` },
     payload: {},
   });
   await app.inject({
     method: 'POST',
-    url: `/api/v1/sms/events/${resB.json().data.eventId}/accept`,
+    url: `/api/sms/events/${resB.json().data.eventId}/accept`,
     headers: { authorization: `Bearer ${jwtB}` },
     payload: {},
   });
@@ -482,4 +482,41 @@ test('Integration: Multi-user isolation allows identical bank reference across d
   assert.equal(prismaMock._store.expenses[1].accountId, 'acc-b-fed');
 
   await app.close();
+});
+
+test('Integration: Apple Shortcut body (message, sender, receivedAt as iOS date text) is accepted', async () => {
+  const { app, prismaMock, tokenA } = await setupAppAndUsers();
+
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: {
+      message:
+        'Debited Rs 250.00 from a/c X3454 on 30Nov26 11:12 via UPI to CAFE. Ref 700000000001.Bal Rs 1000.00. -Federal Bank',
+      sender: 'JD-FEDBNK',
+      receivedAt: '30 Nov 2026 at 11:12 AM',
+    },
+  });
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.json().data.status, 'parsed');
+  const event = prismaMock._store.smsEvents.at(-1);
+  assert.equal(event.sender, 'JD-FEDBNK');
+  assert.equal(event.source, 'iphone_shortcut');
+  assert.equal(new Date(event.receivedAt).toISOString(), '2026-11-30T05:42:00.000Z');
+
+  // An unparseable receivedAt must not reject the SMS
+  const res2 = await app.inject({
+    method: 'POST',
+    url: '/api/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: {
+      message:
+        'Debited Rs 99.00 from a/c X3454 on 30Nov26 11:15 via UPI to SHOP. Ref 700000000002.Bal Rs 901.00. -Federal Bank',
+      sender: 'JD-FEDBNK',
+      receivedAt: 'sometime today',
+    },
+  });
+  assert.equal(res2.statusCode, 201);
 });

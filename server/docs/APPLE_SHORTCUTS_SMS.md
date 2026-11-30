@@ -10,7 +10,7 @@ Automatically forward bank transaction SMS alerts from your iPhone to Xpense usi
 2. Register your iPhone device to generate a revocable SMS API Bearer token:
 
 ```bash
-curl -X POST https://your-api-domain.com/api/v1/sms/devices \
+curl -X POST https://your-api-domain.com/api/sms/devices \
   -H "Authorization: Bearer <USER_JWT>" \
   -H "Content-Type: application/json" \
   -d '{"name": "My iPhone", "deviceId": "iphone_15_pro"}'
@@ -33,16 +33,15 @@ Copy the returned `data.token` (starts with `xps_sms_`). It is shown **only once
    - Tap **Next** → **New Blank Automation**.
 4. Tap **Add Action** → search for **Get Contents of URL** (under Web).
 5. Expand the **Get Contents of URL** action and configure:
-   - **URL**: `https://your-api-domain.com/api/v1/sms/ingest`
+   - **URL**: `https://your-api-domain.com/api/sms/ingest`
    - **Method**: `POST`
    - **Headers**:
      - `Authorization`: `Bearer xps_sms_your_generated_token`
      - `Content-Type`: `application/json`
    - **Request Body**: Select **JSON** and add fields:
-     - `message` *(Text)* → tap and choose **Shortcut Input** (the incoming SMS message text)
-     - `source` *(Text)* → `iphone_shortcut`
-     - `deviceId` *(Text, optional)* → e.g. `iphone_15_pro`
-     - `sender` *(Text, optional)* → `Federal Bank` (if available)
+     - `message` *(Text)* → **Shortcut Input → Message** (the incoming SMS text)
+     - `sender` *(Text)* → **Shortcut Input → Sender**
+     - `receivedAt` *(Text)* → **Shortcut Input → Date Created** (sent as iOS date text such as `30 Nov 2026 at 11:12 AM`; no formatting needed)
 6. *(Optional)* Handle the response:
    - Add **Get Dictionary Value** for `success` or `message` from **Contents of URL**.
    - Add an **If** block (`success` is `false`) → **Show Notification** `"Xpense SMS sync failed"` so you are alerted only when something goes wrong.
@@ -52,7 +51,7 @@ Copy the returned `data.token` (starts with `xps_sms_`). It is shown **only once
 
 ## 3. API Endpoint Reference
 
-### `POST /api/v1/sms/ingest`
+### `POST /api/sms/ingest`
 
 - **Auth**: `Authorization: Bearer <device_token>`
 - **Rate Limit**: `30` requests/minute per device token (`SMS_RATE_LIMIT_MAX`).
@@ -63,12 +62,14 @@ Copy the returned `data.token` (starts with `xps_sms_`). It is shown **only once
 {
   "message": "Debited Rs 100.00 from a/c X3454 on 22Nov26 21:03 via UPI to ALTHAF M J. Ref 632621380935.Bal Rs 88057.28. Not you?Call 18004251199 -Federal Bank",
   "sender": "Federal Bank",
-  "receivedAt": "2026-11-29T15:30:00+05:30",
+  "receivedAt": "29 Nov 2026 at 3:30 PM",
   "source": "iphone_shortcut",
   "deviceId": "device_123"
 }
 ```
-Only `message` is required; `sender`, `receivedAt`, `source`, and `deviceId` are optional.
+Only `message` is required; `sender`, `receivedAt`, `source` (defaults to `iphone_shortcut`), and `deviceId` are optional.
+
+`receivedAt` accepts ISO 8601 or the locale text Apple Shortcuts produces for **Date Created** (e.g. `30 Nov 2026 at 11:12 AM`, `Nov 30, 2026 at 11:12 AM`, `30/11/2026, 11:12`). Because iOS omits the timezone, such values are read in `SMS_DEFAULT_UTC_OFFSET` (default `+05:30`). An unparseable value does not reject the SMS; the server time is used instead.
 
 #### Responses
 - **Parsed (`201 Created` for debit/credit, `200 OK` for refund/reversal/transfer)**:

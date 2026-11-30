@@ -341,7 +341,7 @@ function DevicesModal({ userId, onClose }) {
               </Button>
             </div>
             <p className="text-[11px] text-emerald-700">
-              Endpoint: <code>POST /api/v1/sms/ingest</code>
+              Endpoint: <code>POST /api/sms/ingest</code>
             </p>
           </div>
         )}

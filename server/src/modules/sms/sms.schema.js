@@ -1,14 +1,19 @@
 import { z } from 'zod';
+import { parseShortcutDate } from './shortcut-date.js';
 
+// Matches the Apple Shortcut body: { message, sender, receivedAt }
 export const ingestSmsSchema = z.object({
   message: z.string().trim().min(1, 'SMS message is required').max(2000, 'SMS message is too long'),
-  sender: z.string().trim().max(120).optional().nullable(),
+  // Shortcuts may send a contact name, short code or phone number
+  sender: z.coerce.string().trim().max(120).optional().nullable(),
+  // "Date Created" arrives as locale text (e.g. "30 Nov 2026 at 11:12 AM"); unparseable values fall back to now
   receivedAt: z
     .string()
     .trim()
-    .refine((val) => !Number.isNaN(new Date(val).getTime()), 'Invalid receivedAt timestamp')
+    .max(100)
     .optional()
-    .nullable(),
+    .nullable()
+    .transform((val) => parseShortcutDate(val)),
   source: z.string().trim().max(50).optional().default('iphone_shortcut'),
   deviceId: z.string().trim().max(100).optional().nullable(),
 });

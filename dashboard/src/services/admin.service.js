@@ -155,24 +155,24 @@ export const adminService = {
 
   // Automated SMS entries & device tokens
   userSmsDevices: (userId) =>
-    isAdminMode() ? api.get(`/admin/users/${userId}/sms/devices`) : api.get('/v1/sms/devices'),
+    isAdminMode() ? api.get(`/admin/users/${userId}/sms/devices`) : api.get('/sms/devices'),
   createSmsDevice: (userId, data) =>
-    isAdminMode() ? api.post(`/admin/users/${userId}/sms/devices`, data) : api.post('/v1/sms/devices', data),
+    isAdminMode() ? api.post(`/admin/users/${userId}/sms/devices`, data) : api.post('/sms/devices', data),
   regenerateSmsDevice: (userId, id) =>
     isAdminMode()
       ? api.post(`/admin/users/${userId}/sms/devices/${id}/regenerate`, {})
-      : api.post(`/v1/sms/devices/${id}/regenerate`, {}),
+      : api.post(`/sms/devices/${id}/regenerate`, {}),
   revokeSmsDevice: (userId, id) =>
-    isAdminMode() ? api.delete(`/admin/users/${userId}/sms/devices/${id}`) : api.delete(`/v1/sms/devices/${id}`),
+    isAdminMode() ? api.delete(`/admin/users/${userId}/sms/devices/${id}`) : api.delete(`/sms/devices/${id}`),
 
   userSmsEvents: (userId, params) =>
-    isAdminMode() ? api.get(`/admin/users/${userId}/sms/events`, params) : api.get('/v1/sms/events', params),
+    isAdminMode() ? api.get(`/admin/users/${userId}/sms/events`, params) : api.get('/sms/events', params),
   updateSmsEvent: (userId, id, data) =>
-    isAdminMode() ? api.patch(`/admin/users/${userId}/sms/events/${id}`, data) : api.patch(`/v1/sms/events/${id}`, data),
+    isAdminMode() ? api.patch(`/admin/users/${userId}/sms/events/${id}`, data) : api.patch(`/sms/events/${id}`, data),
   deleteSmsEvent: (userId, id) =>
-    isAdminMode() ? api.delete(`/admin/users/${userId}/sms/events/${id}`) : api.delete(`/v1/sms/events/${id}`),
+    isAdminMode() ? api.delete(`/admin/users/${userId}/sms/events/${id}`) : api.delete(`/sms/events/${id}`),
   acceptSmsEvent: (userId, id, data) =>
     isAdminMode()
       ? api.post(`/admin/users/${userId}/sms/events/${id}/accept`, data || {})
-      : api.post(`/v1/sms/events/${id}/accept`, data || {}),
+      : api.post(`/sms/events/${id}/accept`, data || {}),
 };
