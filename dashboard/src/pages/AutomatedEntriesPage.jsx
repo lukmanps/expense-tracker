@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 import { Table, Tag } from 'antd';
 import {
   Smartphone, Check, Pencil, Trash2, Search, Loader2, X, Copy,
-  RefreshCw, ShieldOff, Plus, Inbox, AlertCircle, CheckCircle2,
+  RefreshCw, ShieldOff, Plus, Inbox, AlertCircle, CheckCircle2, BookOpen,
+  ExternalLink, Circle,
 } from 'lucide-react';
 import { adminService } from '../services/admin.service.js';
 import useAdminStore, { ACCOUNT_COLORS } from '../store/useAdminStore.js';
@@ -29,10 +30,21 @@ const STATUS_TABS = [
   { id: 'all', label: 'All' },
 ];
 
-function ModalShell({ title, onClose, children }) {
+const API_ORIGIN = import.meta.env.VITE_API_URL
+  ? import.meta.env.VITE_API_URL.replace(/\/$/, '')
+  : window.location.origin;
+const INGEST_URL = `${API_ORIGIN}/api/sms/ingest`;
+const SHORTCUT_URL = 'https://www.icloud.com/shortcuts/c18e200048cb4f91a99da7572a67d303';
+
+function copyToClipboard(text) {
+  navigator.clipboard.writeText(text);
+  toast.success('Copied to clipboard');
+}
+
+function ModalShell({ title, onClose, children, wide = false }) {
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl border shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-200">
+      <div className={`bg-white rounded-2xl border shadow-2xl w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} max-h-[90vh] flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-200`}>
         <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
           <h2 className="text-lg font-bold text-gray-900">{title}</h2>
           <button onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
@@ -319,11 +331,6 @@ function DevicesModal({ userId, onClose }) {
     }
   }
 
-  function copyText(text) {
-    navigator.clipboard.writeText(text);
-    toast.success('Copied to clipboard');
-  }
-
   return (
     <ModalShell title="iPhone Shortcuts Devices" onClose={onClose}>
       <div className="space-y-5">
@@ -336,12 +343,12 @@ function DevicesModal({ userId, onClose }) {
               <code className="flex-1 text-xs bg-white px-3 py-2 rounded-xl border border-emerald-200 break-all font-mono text-gray-800">
                 {revealedToken}
               </code>
-              <Button type="button" size="sm" variant="outline" onClick={() => copyText(revealedToken)}>
+              <Button type="button" size="sm" variant="outline" onClick={() => copyToClipboard(revealedToken)}>
                 <Copy size={14} />
               </Button>
             </div>
             <p className="text-[11px] text-emerald-700">
-              Endpoint: <code>POST /api/sms/ingest</code>
+              Endpoint: <code>POST {INGEST_URL}</code>
             </p>
           </div>
         )}
@@ -422,6 +429,231 @@ function DevicesModal({ userId, onClose }) {
   );
 }
 
+function GuideStep({ number, title, children }) {
+  return (
+    <div className="flex gap-3">
+      <div className="w-6 h-6 rounded-full bg-primary/10 text-primary text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+        {number}
+      </div>
+      <div className="min-w-0 flex-1 space-y-2">
+        <p className="text-sm font-semibold text-gray-900">{title}</p>
+        <div className="text-sm text-gray-600 space-y-2">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function CopyableCode({ value }) {
+  return (
+    <div className="flex items-center gap-2">
+      <code className="flex-1 text-xs bg-gray-50 px-3 py-2 rounded-xl border border-gray-200 break-all font-mono text-gray-800">
+        {value}
+      </code>
+      <Button type="button" size="sm" variant="outline" onClick={() => copyToClipboard(value)}>
+        <Copy size={14} />
+      </Button>
+    </div>
+  );
+}
+
+function KeyValueTable({ rows }) {
+  return (
+    <div className="rounded-xl border border-gray-200 overflow-hidden">
+      <table className="w-full text-xs">
+        <tbody>
+          {rows.map(([key, value]) => (
+            <tr key={key} className="border-b border-gray-100 last:border-0">
+              <td className="px-3 py-2 font-mono font-semibold text-gray-800 bg-gray-50 w-1/3 align-top">{key}</td>
+              <td className="px-3 py-2 text-gray-600">{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SetupChecklistItem({ done, children }) {
+  return (
+    <li className="flex items-start gap-2 text-sm">
+      {done ? (
+        <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+      ) : (
+        <Circle size={16} className="text-gray-300 shrink-0 mt-0.5" />
+      )}
+      <span className={done ? 'text-gray-400 line-through' : 'text-gray-700'}>{children}</span>
+    </li>
+  );
+}
+
+// Shown until an active token exists and the Shortcut has called the API at least once
+function SetupBanner({ devices, onGenerateToken, onOpenGuide }) {
+  const activeDevices = devices.filter((d) => !d.revokedAt);
+  const hasToken = activeDevices.length > 0;
+  const isConnected = activeDevices.some((d) => d.lastUsedAt);
+
+  if (isConnected) return null;
+
+  return (
+    <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5 flex flex-col md:flex-row md:items-center gap-5">
+      <div className="flex-1 space-y-3">
+        <div>
+          <p className="text-base font-bold text-gray-900">Set up SMS automation</p>
+          <p className="text-sm text-gray-600 mt-0.5">
+            {hasToken
+              ? 'A token exists, but no SMS has been received yet. Finish the iPhone setup to start syncing.'
+              : 'Bank SMS alerts from your iPhone will appear here once the Shortcut automation is set up.'}
+          </p>
+        </div>
+        <ol className="space-y-1.5">
+          <SetupChecklistItem done={hasToken}>Generate a device token</SetupChecklistItem>
+          <SetupChecklistItem done={isConnected}>Add the Xpense shortcut on your iPhone</SetupChecklistItem>
+          <SetupChecklistItem done={isConnected}>Create the Message automation and receive the first SMS</SetupChecklistItem>
+        </ol>
+      </div>
+      <div className="flex flex-col gap-2 md:w-56 shrink-0">
+        {!hasToken && (
+          <Button onClick={onGenerateToken} className="gap-2">
+            <Plus size={15} />
+            Generate Token
+          </Button>
+        )}
+        <Button asChild variant={hasToken ? 'default' : 'outline'} className="gap-2">
+          <a href={SHORTCUT_URL} target="_blank" rel="noopener noreferrer">
+            <ExternalLink size={15} />
+            Add Shortcut
+          </a>
+        </Button>
+        <Button variant="ghost" onClick={onOpenGuide} className="gap-2">
+          <BookOpen size={15} />
+          View Setup Guide
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SetupGuideModal({ onClose, onOpenDevices }) {
+  const isLocalUrl = /localhost|127\.0\.0\.1/.test(INGEST_URL);
+
+  return (
+    <ModalShell title="iPhone SMS Automation Guide" onClose={onClose} wide>
+      <div className="space-y-6">
+        <p className="text-sm text-gray-600">
+          Forward bank SMS alerts from an iPhone to Xpense using an Apple Shortcuts automation. Each SMS lands here
+          as an automated entry and is only added to transactions after you accept it.
+        </p>
+
+        <GuideStep number={1} title="Generate a device token">
+          <p>
+            Register the iPhone under{' '}
+            <button type="button" onClick={onOpenDevices} className="font-semibold text-primary hover:underline">
+              iPhone Shortcut Tokens
+            </button>{' '}
+            and copy the <code className="text-xs font-mono">xps_sms_…</code> token. It is shown only once; regenerate
+            it if lost.
+          </p>
+        </GuideStep>
+
+        <GuideStep number={2} title="Add the Xpense shortcut">
+          <p>Open this link on the iPhone and tap <strong>Add Shortcut</strong>:</p>
+          <a
+            href={SHORTCUT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline break-all"
+          >
+            <ExternalLink size={14} className="shrink-0" />
+            {SHORTCUT_URL}
+          </a>
+          <p>Then check its URL and headers match step 5.</p>
+        </GuideStep>
+
+        <GuideStep number={3} title="Save the bank as a contact">
+          <p>
+            Bank SMS come from sender IDs like <code className="text-xs font-mono">JD-FEDBNK</code>. Create a contact
+            (e.g. "Federal Bank") and add each sender ID you have seen (<code className="text-xs font-mono">JD-</code>,{' '}
+            <code className="text-xs font-mono">VM-</code>, <code className="text-xs font-mono">AD-</code> prefixes) as
+            its phone number, so the automation can match it.
+          </p>
+        </GuideStep>
+
+        <GuideStep number={4} title="Create the automation">
+          <p>
+            In the <strong>Shortcuts</strong> app, open <strong>Automation → + → Message</strong>, choose the Xpense
+            shortcut as the action, and set:
+          </p>
+          <KeyValueTable
+            rows={[
+              ['Sender', 'The bank contact from step 3'],
+              ['Message Contains', <>Debited (add a second automation for Credited, or use a word every alert contains, such as <code className="font-mono">a/c</code>)</>],
+              ['Run', 'Run Immediately'],
+              ['Notify When Run', 'Off'],
+            ]}
+          />
+        </GuideStep>
+
+        <GuideStep number={5} title={'Check the "Get Contents of URL" settings'}>
+          <p>URL</p>
+          <CopyableCode value={INGEST_URL} />
+          {isLocalUrl && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              This is a local address. On the iPhone, replace <code className="font-mono">localhost</code> with this
+              computer's network IP (e.g. <code className="font-mono">http://192.168.1.28:3001</code>) and keep both on
+              the same Wi-Fi.
+            </p>
+          )}
+          <p>Method: <strong>POST</strong>. Headers:</p>
+          <KeyValueTable
+            rows={[
+              ['Authorization', <>Bearer <span className="font-mono">xps_sms_…</span> (your token, with a space after "Bearer")</>],
+              ['Content-Type', 'application/json'],
+            ]}
+          />
+          <p>Request Body: <strong>JSON</strong> with these fields:</p>
+          <KeyValueTable
+            rows={[
+              ['message', 'Shortcut Input → Message (required)'],
+              ['sender', 'Shortcut Input → Sender'],
+              ['receivedAt', 'Shortcut Input → Date Created (sent as-is; no formatting needed)'],
+            ]}
+          />
+        </GuideStep>
+
+        <GuideStep number={6} title="Test it">
+          <p>
+            Tapping ▶ in the editor sends an empty message (there is no SMS to read), so the server replies{' '}
+            <em>"SMS message is required"</em>. To test manually, temporarily type a sample SMS into the{' '}
+            <code className="text-xs font-mono">message</code> field, then switch it back to the Message variable.
+          </p>
+        </GuideStep>
+
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Server responses</p>
+          <KeyValueTable
+            rows={[
+              ['201 parsed', 'Transaction recognised; appears under Pending Review as Ready'],
+              ['202 pending_review', 'Not recognised (OTP, promo, unknown format); appears as Needs Review'],
+              ['200 duplicate', 'Ref number already received (only when duplicate detection is enabled on the server)'],
+              ['400', 'Body is invalid, usually an empty message'],
+              ['401', 'Missing, wrong, or revoked token'],
+            ]}
+          />
+        </div>
+
+        <div className="p-4 rounded-2xl bg-gray-50 border border-gray-100 space-y-1.5">
+          <p className="text-xs font-bold text-gray-600 uppercase tracking-wide">Limitations</p>
+          <ul className="list-disc pl-5 text-xs text-gray-600 space-y-1">
+            <li>Only new SMS trigger the automation; past messages in the inbox cannot be imported.</li>
+            <li>If the phone is offline when the SMS arrives, the request fails and iOS does not retry it.</li>
+            <li>"Message Contains" is plain text matching, not patterns.</li>
+          </ul>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}
+
 export default function AutomatedEntriesPage() {
   const accounts = useAdminStore((s) => s.accounts);
   const isAccountsLoaded = useAdminStore((s) => s.isAccountsLoaded);
@@ -446,6 +678,8 @@ export default function AutomatedEntriesPage() {
 
   const [modal, setModal] = useState(null); // { mode: 'edit'|'accept', event }
   const [showDevices, setShowDevices] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [devices, setDevices] = useState(null);
 
   useEffect(() => {
     if (!selectedAccountId) return;
@@ -458,6 +692,21 @@ export default function AutomatedEntriesPage() {
     if (!selectedAccountId) return;
     loadEvents();
   }, [selectedAccountId, statusTab, typeFilter, search, page, pageSize]);
+
+  useEffect(() => {
+    if (!selectedAccountId) return;
+    setDevices(null);
+    loadDevices();
+  }, [selectedAccountId]);
+
+  async function loadDevices() {
+    try {
+      const res = await adminService.userSmsDevices(selectedAccountId);
+      setDevices(res.data?.devices || []);
+    } catch {
+      setDevices(null);
+    }
+  }
 
   async function loadEvents() {
     setLoading(true);
@@ -679,11 +928,25 @@ export default function AutomatedEntriesPage() {
             </p>
           </div>
         </div>
-        <Button variant="outline" onClick={() => setShowDevices(true)} className="gap-2 shrink-0">
-          <Smartphone size={15} />
-          iPhone Shortcut Tokens
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button variant="outline" onClick={() => setShowGuide(true)} className="gap-2">
+            <BookOpen size={15} />
+            Setup Guide
+          </Button>
+          <Button variant="outline" onClick={() => setShowDevices(true)} className="gap-2">
+            <Smartphone size={15} />
+            iPhone Shortcut Tokens
+          </Button>
+        </div>
       </div>
+
+      {devices && (
+        <SetupBanner
+          devices={devices}
+          onGenerateToken={() => setShowDevices(true)}
+          onOpenGuide={() => setShowGuide(true)}
+        />
+      )}
 
       {/* Status Tabs */}
       <div className="flex gap-1 p-1 bg-muted/60 rounded-xl w-fit">
@@ -755,8 +1018,18 @@ export default function AutomatedEntriesPage() {
         />
       )}
 
+      {showGuide && (
+        <SetupGuideModal
+          onClose={() => setShowGuide(false)}
+          onOpenDevices={() => { setShowGuide(false); setShowDevices(true); }}
+        />
+      )}
+
       {showDevices && (
-        <DevicesModal userId={selectedAccountId} onClose={() => setShowDevices(false)} />
+        <DevicesModal
+          userId={selectedAccountId}
+          onClose={() => { setShowDevices(false); loadDevices(); }}
+        />
       )}
     </div>
   );
