@@ -152,6 +152,11 @@ export const SMS_EVENT_SELECT = {
   updatedAt: true,
 };
 
+// Duplicate detection is off unless SMS_DEDUPE_ENABLED=true
+function isDedupeEnabled() {
+  return process.env.SMS_DEDUPE_ENABLED === 'true';
+}
+
 /**
  * Ingests an SMS message into SmsEvent staging queue.
  * Does NOT create Expense or Income automatically; user must explicitly accept it.
@@ -168,7 +173,8 @@ export async function ingestSms({
 }) {
   const parsed = parseBankSms(message, sender);
   const messageFingerprint = computeMessageFingerprint(message);
-  const dedupeKey = computeDedupeKey({
+  const dedupeEnabled = isDedupeEnabled();
+  const computedDedupeKey = computeDedupeKey({
     bank: parsed.bank,
     accountLast4: parsed.accountLast4,
     reference: parsed.reference,
@@ -177,6 +183,8 @@ export async function ingestSms({
     transactionDate: parsed.transactionDate,
     messageFingerprint,
   });
+  // With dedupe off, a unique suffix keeps the (userId, dedupeKey) unique constraint from rejecting repeats
+  const dedupeKey = dedupeEnabled ? computedDedupeKey : `${computedDedupeKey}#${crypto.randomUUID()}`;
 
   const receivedDate = receivedAt ? new Date(receivedAt) : new Date();
   const safeReceivedDate = Number.isNaN(receivedDate.getTime()) ? new Date() : receivedDate;
@@ -184,11 +192,13 @@ export async function ingestSms({
 
   try {
     return await prismaClient.$transaction(async (tx) => {
-      const existing = await findDuplicateSmsEvent(tx, {
-        userId,
-        dedupeKey,
-        reference: parsed.reference,
-      });
+      const existing = dedupeEnabled
+        ? await findDuplicateSmsEvent(tx, {
+            userId,
+            dedupeKey,
+            reference: parsed.reference,
+          })
+        : null;
 
       if (existing) {
         return {

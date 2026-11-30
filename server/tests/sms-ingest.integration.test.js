@@ -182,6 +182,11 @@ function createInMemoryPrisma() {
   return client;
 }
 
+function enableDedupe(t) {
+  process.env.SMS_DEDUPE_ENABLED = 'true';
+  t.after(() => delete process.env.SMS_DEDUPE_ENABLED);
+}
+
 async function setupAppAndUsers() {
   const prismaMock = createInMemoryPrisma();
   const app = await buildApp({ prismaClient: prismaMock, logger: false });
@@ -217,7 +222,8 @@ async function setupAppAndUsers() {
   return { app, prismaMock, userA, userB, jwtA, jwtB, tokenA, deviceAId, tokenB };
 }
 
-test('Integration: SMS ingestion stages entry without creating Expense until user accepts (and prevents duplicates)', async () => {
+test('Integration: SMS ingestion stages entry without creating Expense until user accepts (and prevents duplicates)', async (t) => {
+  enableDedupe(t);
   const { app, prismaMock, userA, jwtA, tokenA } = await setupAppAndUsers();
 
   const payload = {
@@ -526,7 +532,8 @@ test('Integration: Apple Shortcut body (message, sender, receivedAt as iOS date 
   assert.equal(res2.statusCode, 201);
 });
 
-test('Integration: Duplicate detection uses only the Ref number', async () => {
+test('Integration: Duplicate detection uses only the Ref number', async (t) => {
+  enableDedupe(t);
   const { app, prismaMock, tokenA } = await setupAppAndUsers();
   const ingest = (message) =>
     app.inject({
@@ -553,5 +560,26 @@ test('Integration: Duplicate detection uses only the Ref number', async () => {
     'Debited Rs 100.00 from a/c X3454 on 30Nov26 11:12 via UPI to CAFE. Ref 800000000002.Bal Rs 1000.00. -Federal Bank'
   );
   assert.equal(newRef.statusCode, 201);
+  assert.equal(prismaMock._store.smsEvents.length, 2);
+});
+
+test('Integration: Duplicate detection is off by default, so a repeated Ref creates a new entry', async () => {
+  const { app, prismaMock, tokenA } = await setupAppAndUsers();
+  const payload = {
+    message:
+      'Debited Rs 100.00 from a/c X3454 on 30Nov26 11:12 via UPI to CAFE. Ref 900000000001.Bal Rs 1000.00. -Federal Bank',
+  };
+
+  for (let i = 0; i < 2; i += 1) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/sms/ingest',
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload,
+    });
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.json().data.status, 'parsed');
+  }
+
   assert.equal(prismaMock._store.smsEvents.length, 2);
 });

@@ -87,7 +87,7 @@ Only `message` is required; `sender`, `receivedAt`, `source` (defaults to `iphon
   }
 }
 ```
-- **Duplicate (`200 OK`)**:
+- **Duplicate (`200 OK`)** — only when `SMS_DEDUPE_ENABLED=true` (off by default); an SMS whose Ref number was already received:
 ```json
 {
   "success": true,
