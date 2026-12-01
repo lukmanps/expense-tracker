@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import dayjs from 'dayjs';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { format } from 'date-fns';
@@ -630,7 +631,8 @@ export default function AddTransactionPage() {
 
   // Filters
   const [search, setSearch] = useState('');
-  const [filterCategory, setFilterCategory] = useState('all');
+  // Drill-down from Statistics: ?category=<id>&from=YYYY-MM-DD&to=YYYY-MM-DD
+  const [filterCategory, setFilterCategory] = useState(searchParams.get('category') || 'all');
   const [filterSource, setFilterSource] = useState('all');
   const urlType = searchParams.get('type');
   const initialFilterType = (urlType === 'to_pay' || urlType === 'to_receive') ? urlType : 'all';
@@ -657,7 +659,11 @@ export default function AddTransactionPage() {
       return prev;
     });
   };
-  const [dateRange, setDateRange] = useState(null);
+  const [dateRange, setDateRange] = useState(() => {
+    const from = searchParams.get('from');
+    const to = searchParams.get('to');
+    return from && to ? [dayjs(from).startOf('day'), dayjs(to).endOf('day')] : null;
+  });
 
   // Modal state
   const [modal, setModal] = useState(null); // { type: 'income'|'expense'|'transaction', item?: obj }

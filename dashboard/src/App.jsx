@@ -17,6 +17,7 @@ import StatsPage from './pages/StatsPage.jsx';
 import AddTransactionPage from './pages/AddTransactionPage.jsx';
 import CategoriesPage from './pages/CategoriesPage.jsx';
 import AutomatedEntriesPage from './pages/AutomatedEntriesPage.jsx';
+import StatementsPage from './pages/StatementsPage.jsx';
 
 function ProtectedRoute({ children }) {
   const { isAuthenticated, isLoading } = useAuthStore();
@@ -97,6 +98,8 @@ export default function App() {
                 <Route path="/" element={<OverviewPage />} />
                 <Route path="/transactions" element={<AddTransactionPage />} />
                 <Route path="/automated-entries" element={<AutomatedEntriesPage />} />
+                <Route path="/statements" element={<StatementsPage />} />
+                <Route path="/statements/:statementId" element={<StatementsPage />} />
                 <Route path="/categories" element={<CategoriesPage />} />
                 <Route path="/accounts" element={<CustomersOrMyAccounts />} />
                 <Route path="/accounts/:userId" element={<AccountPage />} />

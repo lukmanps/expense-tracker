@@ -18,6 +18,8 @@ import adminRoutes from './modules/admin/admin.routes.js';
 import accountRoutes from './modules/account/account.routes.js';
 import transferRoutes from './modules/transfer/transfer.routes.js';
 import smsRoutes from './modules/sms/sms.routes.js';
+import gmailRoutes from './modules/gmail/gmail.routes.js';
+import budgetRoutes from './modules/budget/budget.routes.js';
 
 export async function buildApp(options = {}) {
   const {
@@ -62,6 +64,8 @@ export async function buildApp(options = {}) {
   await fastify.register(transferRoutes, { prefix: '/api/transfers' });
   await fastify.register(adminRoutes, { prefix: '/api/admin' });
   await fastify.register(smsRoutes, { prefix: '/api/sms', prismaClient });
+  await fastify.register(gmailRoutes, { prefix: '/api/gmail' });
+  await fastify.register(budgetRoutes, { prefix: '/api/budgets' });
 
   return fastify;
 }

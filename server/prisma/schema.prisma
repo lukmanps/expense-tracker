@@ -25,6 +25,10 @@ model User {
   transfers    Transfer[]
   deviceTokens DeviceToken[]
   smsEvents    SmsEvent[]
+  gmailConnection GmailConnection?
+  budgets      Budget[]
+  merchantCategoryRules MerchantCategoryRule[]
+  statements   Statement[]
 
   @@map("users")
 }
@@ -63,6 +67,8 @@ model Category {
   user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
   expenses     Expense[]
   transactions Transaction[]
+  budgets      Budget[]
+  merchantCategoryRules MerchantCategoryRule[]
   createdAt    DateTime      @default(now()) @map("created_at")
 
   @@index([userId])
@@ -197,6 +203,9 @@ model SmsEvent {
   deviceId            String?      @map("device_id")
   sender              String?
   source              String       @default("iphone_shortcut")
+  externalId          String?      @map("external_id") // e.g. "gmail:<messageId>" for email imports
+  statementId         String?      @map("statement_id")
+  statement           Statement?   @relation(fields: [statementId], references: [id], onDelete: SetNull)
   messageFingerprint  String       @map("message_fingerprint")
   dedupeKey           String       @map("dedupe_key")
   encryptedRawMessage String?      @map("encrypted_raw_message")
@@ -216,6 +225,8 @@ model SmsEvent {
   parsingError        String?      @map("parsing_error")
   accountId           String?      @map("account_id")
   categoryId          String?      @map("category_id")
+  categorySource      String?      @map("category_source") // "learned" | "keyword" | "user"
+  merchantKey         String?      @map("merchant_key") // normalised merchant/recipient used for auto-categorising
   notes               String?
   expense             Expense?
   income              Income?
@@ -223,8 +234,83 @@ model SmsEvent {
   updatedAt           DateTime     @updatedAt @map("updated_at")
 
   @@unique([userId, dedupeKey])
+  @@unique([userId, externalId])
   @@index([userId, processingStatus])
   @@index([userId, messageFingerprint])
   @@index([userId, bank, accountLast4, reference])
+  @@index([userId, merchantKey])
+  @@index([statementId])
   @@map("sms_events")
+}
+
+model GmailConnection {
+  id                    String    @id @default(uuid())
+  userId                String    @unique @map("user_id")
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email                 String
+  encryptedRefreshToken String    @map("encrypted_refresh_token")
+  historyId             String?   @map("history_id")
+  watchExpiration       DateTime? @map("watch_expiration")
+  status                String    @default("active") // "active" | "reauth_required"
+  lastSyncedAt          DateTime? @map("last_synced_at")
+  lastError             String?   @map("last_error")
+  importedCount         Int       @default(0) @map("imported_count")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  @@index([email])
+  @@map("gmail_connections")
+}
+
+model Budget {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categoryId String   @map("category_id")
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  amount     Float // monthly limit
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, categoryId])
+  @@map("budgets")
+}
+
+// Learned from accepted automated entries: expenses from this merchant go to this category
+model MerchantCategoryRule {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  merchantKey String   @map("merchant_key")
+  categoryId  String   @map("category_id")
+  category    Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  hits        Int      @default(1)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, merchantKey])
+  @@map("merchant_category_rules")
+}
+
+// One imported bank / credit-card statement PDF; its rows are SmsEvents linked by statementId
+model Statement {
+  id             String     @id @default(uuid())
+  userId         String     @map("user_id")
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  externalPrefix String     @map("external_prefix") // file hash or Gmail attachment id; makes re-imports idempotent
+  fileName       String     @map("file_name")
+  source         String // "pdf_upload" | "gmail_pdf"
+  bank           String?
+  accountLast4   String?    @map("account_last4")
+  statementType  String     @map("statement_type") // "bank" | "card"
+  periodStart    DateTime?  @map("period_start")
+  periodEnd      DateTime?  @map("period_end")
+  rowCount       Int        @default(0) @map("row_count")
+  events         SmsEvent[]
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  @@unique([userId, externalPrefix])
+  @@index([userId, createdAt])
+  @@map("statements")
 }

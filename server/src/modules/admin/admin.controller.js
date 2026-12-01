@@ -1,3 +1,6 @@
+import { importPdf } from '../../services/pdf/pdf-import.service.js';
+import { deleteStatement, listStatements } from '../../services/pdf/statement.service.js';
+import { getInsights } from '../stats/stats-insights.service.js';
 import * as adminService from './admin.service.js';
 import prisma from '../../db/prisma.js';
 import { z } from 'zod';
@@ -5,6 +8,8 @@ import { createAccountSchema, updateAccountSchema } from '../account/account.sch
 import { createTransferSchema, updateTransferSchema } from '../transfer/transfer.schema.js';
 import {
   acceptSmsEventSchema,
+  bulkEventIdsSchema,
+  importPdfSchema,
   createDeviceTokenSchema,
   listSmsEventsQuerySchema,
   updateSmsEventSchema,
@@ -20,6 +25,8 @@ import {
   deleteSmsEvent,
   listSmsEvents,
   updateSmsEvent,
+  bulkAcceptSmsEvents,
+  bulkDeleteSmsEvents,
 } from '../../services/sms/sms-ingestion.service.js';
 
 const monthQuery = z.object({
@@ -183,6 +190,12 @@ export async function userTopExpenses(request, reply) {
   return reply.send(data);
 }
 
+export async function userInsights(request, reply) {
+  const { month, startDate, endDate, accountId } = monthQuery.parse(request.query);
+  const data = await getInsights(request.params.userId, month, startDate, endDate, accountId);
+  return reply.send(data);
+}
+
 export async function userWeekly(request, reply) {
   const { accountId } = request.query;
   const data = await adminService.getWeeklySpending(request.params.userId, accountId);
@@ -325,6 +338,37 @@ export async function updateUserSmsEvent(request, reply) {
 export async function deleteUserSmsEvent(request, reply) {
   await deleteSmsEvent(prisma, request.params.userId, request.params.id);
   return reply.code(204).send();
+}
+
+export async function importUserPdf(request, reply) {
+  const payload = importPdfSchema.parse(request.body || {});
+  const user = await prisma.user.findUnique({ where: { id: request.params.userId }, select: { id: true } });
+  if (!user) return reply.code(404).send({ error: 'Not Found', message: 'User not found' });
+  const result = await importPdf({
+    userId: user.id,
+    buffer: Buffer.from(payload.data, 'base64'),
+    password: payload.password || undefined,
+    fileName: payload.fileName,
+  });
+  return reply.send({ data: result });
+}
+
+export async function bulkAcceptUserSmsEvents(request, reply) {
+  const { ids } = bulkEventIdsSchema.parse(request.body || {});
+  return reply.send({ data: await bulkAcceptSmsEvents(prisma, request.params.userId, ids, request.log) });
+}
+
+export async function bulkDeleteUserSmsEvents(request, reply) {
+  const { ids } = bulkEventIdsSchema.parse(request.body || {});
+  return reply.send({ data: await bulkDeleteSmsEvents(prisma, request.params.userId, ids) });
+}
+
+export async function userStatements(request, reply) {
+  return reply.send({ data: await listStatements(request.params.userId) });
+}
+
+export async function deleteUserStatement(request, reply) {
+  return reply.send({ data: await deleteStatement(request.params.userId, request.params.id) });
 }
 
 export async function acceptUserSmsEvent(request, reply) {

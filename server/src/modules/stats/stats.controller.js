@@ -1,4 +1,5 @@
 import * as statsService from './stats.service.js';
+import { getInsights } from './stats-insights.service.js';
 
 export async function dashboard(request, reply) {
   const { month, startDate, endDate, accountId } = request.query;
@@ -47,6 +48,12 @@ export async function recentActivity(request, reply) {
   const limit = parseInt(request.query.limit) || 10;
   const { month, startDate, endDate, type, accountId } = request.query;
   const data = await statsService.getRecentActivity(request.user.id, limit, month, startDate, endDate, type, accountId);
+  return reply.send({ data });
+}
+
+export async function insights(request, reply) {
+  const { month, startDate, endDate, accountId } = request.query;
+  const data = await getInsights(request.user.id, month, startDate, endDate, accountId);
   return reply.send({ data });
 }
 

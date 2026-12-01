@@ -1,6 +1,8 @@
 import prisma from '../../db/prisma.js';
 import {
   acceptSmsEvent,
+  bulkAcceptSmsEvents,
+  bulkDeleteSmsEvents,
   deleteSmsEvent,
   ingestSms,
   listSmsEvents,
@@ -12,7 +14,11 @@ import {
   regenerateDeviceToken,
   revokeDeviceToken,
 } from './device-token.service.js';
+import { importPdf } from '../../services/pdf/pdf-import.service.js';
+import { deleteStatement, listStatements } from '../../services/pdf/statement.service.js';
 import {
+  bulkEventIdsSchema,
+  importPdfSchema,
   acceptSmsEventSchema,
   createDeviceTokenSchema,
   ingestSmsSchema,
@@ -120,6 +126,35 @@ export function createSmsController(prismaClient = prisma) {
     async deleteEvent(request, reply) {
       await deleteSmsEvent(prismaClient, request.user.id, request.params.id);
       return reply.code(204).send();
+    },
+
+    async importPdf(request, reply) {
+      const payload = importPdfSchema.parse(request.body || {});
+      const result = await importPdf({
+        userId: request.user.id,
+        buffer: Buffer.from(payload.data, 'base64'),
+        password: payload.password || undefined,
+        fileName: payload.fileName,
+      });
+      return reply.send({ data: result });
+    },
+
+    async bulkAccept(request, reply) {
+      const { ids } = bulkEventIdsSchema.parse(request.body || {});
+      return reply.send({ data: await bulkAcceptSmsEvents(prismaClient, request.user.id, ids, request.log) });
+    },
+
+    async bulkDelete(request, reply) {
+      const { ids } = bulkEventIdsSchema.parse(request.body || {});
+      return reply.send({ data: await bulkDeleteSmsEvents(prismaClient, request.user.id, ids) });
+    },
+
+    async listStatements(request, reply) {
+      return reply.send({ data: await listStatements(request.user.id) });
+    },
+
+    async deleteStatement(request, reply) {
+      return reply.send({ data: await deleteStatement(request.user.id, request.params.id) });
     },
 
     async acceptEvent(request, reply) {

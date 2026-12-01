@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { format } from 'date-fns';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import { Table, Tag } from 'antd';
 import {
   Smartphone, Check, Pencil, Trash2, Search, Loader2, X, Copy,
   RefreshCw, ShieldOff, Plus, Inbox, AlertCircle, CheckCircle2, BookOpen,
-  ExternalLink, Circle,
+  ExternalLink, Circle, Mail, Zap, Unlink, AlertTriangle, FileText, Upload, Sparkles, Lock, MessageSquare,
+  ArrowLeft, ChevronRight, CreditCard, Landmark,
 } from 'lucide-react';
 import { adminService } from '../services/admin.service.js';
 import useAdminStore, { ACCOUNT_COLORS } from '../store/useAdminStore.js';
@@ -14,20 +16,21 @@ import AmountDisplay, { formatINR } from '../components/ui/AmountDisplay.jsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-
-const TX_TYPES = [
-  { value: 'debit', label: 'Debit (Expense)' },
-  { value: 'credit', label: 'Credit (Income)' },
-  { value: 'refund', label: 'Refund' },
-  { value: 'reversal', label: 'Reversal' },
-  { value: 'transfer', label: 'Transfer' },
-  { value: 'unknown', label: 'Unknown' },
-];
+import {
+  EntryFormModal, ImportPdfModal, ModalShell, SourceCell, TX_TYPES,
+} from '../components/automated/shared.jsx';
 
 const STATUS_TABS = [
   { id: 'pending', label: 'Pending Review' },
   { id: 'accepted', label: 'Accepted' },
   { id: 'all', label: 'All' },
+];
+
+const SOURCE_FILTERS = [
+  { value: 'all', label: 'All sources' },
+  { value: 'sms', label: 'SMS' },
+  { value: 'email', label: 'Email' },
+  { value: 'statement', label: 'PDF documents' },
 ];
 
 const API_ORIGIN = import.meta.env.VITE_API_URL
@@ -39,226 +42,6 @@ const SHORTCUT_URL = 'https://www.icloud.com/shortcuts/c18e200048cb4f91a99da7572
 function copyToClipboard(text) {
   navigator.clipboard.writeText(text);
   toast.success('Copied to clipboard');
-}
-
-function ModalShell({ title, onClose, children, wide = false }) {
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className={`bg-white rounded-2xl border shadow-2xl w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} max-h-[90vh] flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-200`}>
-        <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
-          <h2 className="text-lg font-bold text-gray-900">{title}</h2>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
-            <X size={18} />
-          </button>
-        </div>
-        <div className="overflow-y-auto flex-1 px-6 py-5">{children}</div>
-      </div>
-    </div>,
-    document.body
-  );
-}
-
-function EntryFormModal({ mode, event, userId, subAccounts, categories, onClose, onSaved }) {
-  const isAccept = mode === 'accept';
-  const defaultType =
-    isAccept && event.transactionType !== 'debit' && event.transactionType !== 'credit'
-      ? 'debit'
-      : event.transactionType || 'debit';
-
-  const [transactionType, setTransactionType] = useState(defaultType);
-  const [amount, setAmount] = useState(event.amount != null ? String(event.amount) : '');
-  const [accountId, setAccountId] = useState(
-    event.accountId || subAccounts.find((a) => a.last4 && a.last4 === event.accountLast4)?.id || subAccounts[0]?.id || ''
-  );
-  const [categoryId, setCategoryId] = useState(event.categoryId || '');
-  const [paymentMethod, setPaymentMethod] = useState(event.paymentMethod || '');
-  const [recipient, setRecipient] = useState(event.recipient || '');
-  const [reference, setReference] = useState(event.reference || '');
-  const [transactionDate, setTransactionDate] = useState(
-    event.transactionDate
-      ? format(new Date(event.transactionDate), 'yyyy-MM-dd')
-      : format(new Date(event.receivedAt || Date.now()), 'yyyy-MM-dd')
-  );
-  const [notes, setNotes] = useState(event.notes || '');
-  const [saving, setSaving] = useState(false);
-
-  const filteredCategories = categories.filter((c) =>
-    transactionType === 'credit' ? c.type === 'income' : c.type === 'expense'
-  );
-
-  useEffect(() => {
-    if (filteredCategories.length > 0 && !filteredCategories.some((c) => c.id === categoryId)) {
-      const fallback =
-        filteredCategories.find((c) => c.name === 'Other' || c.name === 'Other Income') ||
-        filteredCategories[0];
-      setCategoryId(fallback?.id || '');
-    }
-  }, [transactionType, categories]);
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    const numAmount = parseFloat(amount);
-    if (isAccept && (!numAmount || numAmount <= 0)) {
-      toast.error('Enter a valid positive amount');
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const payload = {
-        ...(numAmount > 0 ? { amount: numAmount } : {}),
-        transactionType,
-        accountId: accountId || null,
-        categoryId: categoryId || null,
-        paymentMethod: paymentMethod.trim() || null,
-        recipient: recipient.trim() || null,
-        reference: reference.trim() || null,
-        transactionDate: transactionDate ? new Date(transactionDate).toISOString() : null,
-        notes: notes.trim() || null,
-      };
-
-      if (isAccept) {
-        await adminService.acceptSmsEvent(userId, event.id, payload);
-        toast.success(
-          transactionType === 'credit'
-            ? 'Accepted and added to Income'
-            : 'Accepted and added to Expenses'
-        );
-      } else {
-        await adminService.updateSmsEvent(userId, event.id, payload);
-        toast.success('Automated entry updated');
-      }
-      onSaved();
-    } catch (err) {
-      toast.error(err.message || 'Failed to save entry');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <ModalShell
-      title={isAccept ? 'Review & Accept Entry' : 'Edit Automated Entry'}
-      onClose={onClose}
-    >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Type</label>
-            <Select value={transactionType} onValueChange={setTransactionType}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {(isAccept ? TX_TYPES.slice(0, 2) : TX_TYPES).map((t) => (
-                  <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Amount (₹)</label>
-            <Input
-              type="number"
-              min="0"
-              step="any"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0.00"
-              required={isAccept}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Account</label>
-            <Select value={accountId || 'none'} onValueChange={(v) => setAccountId(v === 'none' ? '' : v)}>
-              <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
-              <SelectContent>
-                {subAccounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.name}{a.last4 ? ` (••${a.last4})` : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {(transactionType === 'debit' || transactionType === 'credit') && (
-            <div>
-              <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Category</label>
-              <Select value={categoryId || 'none'} onValueChange={(v) => setCategoryId(v === 'none' ? '' : v)}>
-                <SelectTrigger><SelectValue placeholder="Category" /></SelectTrigger>
-                <SelectContent>
-                  {filteredCategories.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Payment Method</label>
-            <Input
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value)}
-              placeholder="UPI, NEFT, Card..."
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Date</label>
-            <Input
-              type="date"
-              value={transactionDate}
-              onChange={(e) => setTransactionDate(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Recipient / Party</label>
-            <Input
-              value={recipient}
-              onChange={(e) => setRecipient(e.target.value)}
-              placeholder="Recipient name"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Reference</label>
-            <Input
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-              placeholder="UTR / Ref number"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5 block">Notes</label>
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={2}
-            placeholder="Transaction notes..."
-            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-primary/20 resize-none"
-          />
-        </div>
-
-        <div className="flex gap-3 pt-2">
-          <Button type="button" variant="outline" className="flex-1" onClick={onClose} disabled={saving}>
-            Cancel
-          </Button>
-          <Button type="submit" className="flex-1" disabled={saving}>
-            {saving && <Loader2 size={14} className="animate-spin mr-2" />}
-            {isAccept ? 'Accept & Save Transaction' : 'Save Changes'}
-          </Button>
-        </div>
-      </form>
-    </ModalShell>
-  );
 }
 
 function DevicesModal({ userId, onClose }) {
@@ -654,6 +437,199 @@ function SetupGuideModal({ onClose, onOpenDevices }) {
   );
 }
 
+const GMAIL_RESULT_MESSAGES = {
+  connected: ['success', 'Gmail connected. Importing recent payment emails…'],
+  denied: ['error', 'Gmail access was not granted'],
+};
+
+// Re-sync on page open only if the last sync is older than this (push covers the rest)
+const GMAIL_STALE_MS = 5 * 60 * 1000;
+
+function GmailPanel({ userId, onImported }) {
+  const [status, setStatus] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const autoSynced = useRef(null);
+
+  async function loadStatus() {
+    try {
+      const res = await adminService.gmailStatus(userId);
+      setStatus(res.data);
+      return res.data;
+    } catch {
+      setStatus(null);
+      return null;
+    }
+  }
+
+  async function runSync({ silent = false } = {}) {
+    setSyncing(true);
+    try {
+      const res = await adminService.gmailSync(userId);
+      const result = res.data || {};
+      if (result.reauthRequired) {
+        if (!silent) toast.error('Gmail access expired. Reconnect Gmail.');
+      } else if (result.imported > 0) {
+        toast.success(`Imported ${result.imported} payment email${result.imported === 1 ? '' : 's'}`);
+        onImported();
+      } else if (!silent) {
+        toast.success('Gmail is up to date');
+      }
+    } catch (err) {
+      if (!silent) toast.error(err.message || 'Gmail sync failed');
+    } finally {
+      setSyncing(false);
+      loadStatus();
+    }
+  }
+
+  useEffect(() => {
+    setStatus(null);
+    loadStatus().then((s) => {
+      const conn = s?.connection;
+      if (!conn || conn.status !== 'active' || s.syncing || autoSynced.current === userId) return;
+      autoSynced.current = userId;
+      const last = conn.lastSyncedAt ? new Date(conn.lastSyncedAt).getTime() : 0;
+      if (Date.now() - last > GMAIL_STALE_MS) runSync({ silent: true });
+    });
+  }, [userId]);
+
+  // The first import after connecting runs on the server in the background; poll until it finishes
+  useEffect(() => {
+    if (!status?.syncing) return undefined;
+    const timer = setInterval(async () => {
+      const s = await loadStatus();
+      if (!s?.syncing) onImported();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [status?.syncing]);
+
+  async function handleConnect() {
+    setBusy(true);
+    try {
+      const res = await adminService.gmailConnect(userId);
+      window.location.href = res.data.url;
+    } catch (err) {
+      toast.error(err.message || 'Could not start Gmail connection');
+      setBusy(false);
+    }
+  }
+
+  async function handleDisconnect() {
+    if (!window.confirm('Disconnect Gmail? Already imported entries are kept.')) return;
+    setBusy(true);
+    try {
+      await adminService.gmailDisconnect(userId);
+      toast.success('Gmail disconnected');
+      await loadStatus();
+    } catch (err) {
+      toast.error(err.message || 'Disconnect failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!status) return null;
+
+  if (!status.configured) {
+    return (
+      <div className="rounded-2xl border border-dashed border-gray-200 bg-white px-5 py-4 flex items-center gap-3 text-sm text-gray-500">
+        <Mail size={18} className="text-gray-400 shrink-0" />
+        Gmail import isn&apos;t set up on the server yet (missing Google OAuth settings).
+      </div>
+    );
+  }
+
+  const conn = status.connection;
+
+  if (!conn) {
+    return (
+      <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="w-11 h-11 rounded-xl bg-red-50 border border-red-100 flex items-center justify-center shrink-0">
+          <Mail size={20} className="text-red-500" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-bold text-gray-900">Import payment emails from Gmail</p>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Bank alerts and receipts are read (read-only access) and added here for review. Nothing is saved as a transaction until you accept it.
+          </p>
+        </div>
+        <Button onClick={handleConnect} disabled={busy} className="gap-2 shrink-0">
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Mail size={15} />}
+          Connect Gmail
+        </Button>
+      </div>
+    );
+  }
+
+  const needsReauth = conn.status === 'reauth_required';
+  const pushLive = status.pushEnabled && conn.watchExpiration && new Date(conn.watchExpiration) > new Date();
+  const isSyncing = syncing || status.syncing;
+
+  return (
+    <div className={`rounded-2xl border bg-white p-5 shadow-sm ${needsReauth ? 'border-amber-200' : 'border-gray-100'}`}>
+      <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="w-11 h-11 rounded-xl bg-red-50 border border-red-100 flex items-center justify-center shrink-0">
+          <Mail size={20} className="text-red-500" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="text-sm font-bold text-gray-900 truncate">{conn.email}</p>
+            {needsReauth ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                <AlertTriangle size={11} /> Reconnect needed
+              </span>
+            ) : pushLive ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                <Zap size={11} /> Live
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600">
+                Manual sync
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {isSyncing
+              ? 'Checking Gmail for payment emails…'
+              : conn.lastSyncedAt
+                ? `Last checked ${formatDistanceToNow(new Date(conn.lastSyncedAt), { addSuffix: true })}`
+                : 'Not synced yet'}
+            {' · '}
+            {conn.importedCount} email{conn.importedCount === 1 ? '' : 's'} imported
+          </p>
+          {conn.lastError && (
+            <p className="text-xs text-amber-700 mt-1 flex items-start gap-1">
+              <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {conn.lastError}
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {needsReauth ? (
+            <Button onClick={handleConnect} disabled={busy} className="gap-2">
+              <RefreshCw size={15} /> Reconnect
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={() => runSync()} disabled={isSyncing} className="gap-2">
+              <RefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} />
+              Sync now
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            onClick={handleDisconnect}
+            disabled={busy}
+            className="gap-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50"
+            title="Disconnect Gmail"
+          >
+            <Unlink size={15} />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function AutomatedEntriesPage() {
   const accounts = useAdminStore((s) => s.accounts);
   const isAccountsLoaded = useAdminStore((s) => s.isAccountsLoaded);
@@ -666,6 +642,9 @@ export default function AutomatedEntriesPage() {
   const selectedColor = selectedIdx >= 0 ? ACCOUNT_COLORS[selectedIdx % ACCOUNT_COLORS.length] : '#6366f1';
 
   const [statusTab, setStatusTab] = useState('pending');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(null); // 'accept' | 'delete' | null
   const [typeFilter, setTypeFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -679,7 +658,20 @@ export default function AutomatedEntriesPage() {
   const [modal, setModal] = useState(null); // { mode: 'edit'|'accept', event }
   const [showDevices, setShowDevices] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showImportPdf, setShowImportPdf] = useState(false);
   const [devices, setDevices] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+
+  // Result of the Google OAuth redirect (?gmail=connected|denied|error)
+  useEffect(() => {
+    const result = searchParams.get('gmail');
+    if (!result) return;
+    const [kind, message] = GMAIL_RESULT_MESSAGES[result]
+      || ['error', `Could not connect Gmail${searchParams.get('reason') ? `: ${searchParams.get('reason')}` : ''}`];
+    toast[kind](message);
+    setSearchParams({}, { replace: true });
+  }, []);
 
   useEffect(() => {
     if (!selectedAccountId) return;
@@ -691,7 +683,13 @@ export default function AutomatedEntriesPage() {
   useEffect(() => {
     if (!selectedAccountId) return;
     loadEvents();
-  }, [selectedAccountId, statusTab, typeFilter, search, page, pageSize]);
+  }, [selectedAccountId, statusTab, sourceFilter, typeFilter, search, page, pageSize]);
+
+  // A selection only makes sense for the rows currently on screen
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [selectedAccountId, statusTab, sourceFilter, typeFilter, search, page, pageSize]);
+
 
   useEffect(() => {
     if (!selectedAccountId) return;
@@ -715,6 +713,7 @@ export default function AutomatedEntriesPage() {
         page,
         limit: pageSize,
         status: statusTab,
+        source: sourceFilter === 'all' ? undefined : sourceFilter,
         transactionType: typeFilter === 'all' ? undefined : typeFilter,
         search: search || undefined,
       });
@@ -739,6 +738,56 @@ export default function AutomatedEntriesPage() {
     }
   }
 
+  const selectedRows = events.filter((e) => selectedIds.includes(e.id));
+  const acceptableIds = selectedRows.filter((e) => e.processingStatus !== 'accepted').map((e) => e.id);
+
+  async function handleBulkAccept() {
+    if (!acceptableIds.length) return;
+    const n = acceptableIds.length;
+    if (!window.confirm(`Accept ${n} entr${n === 1 ? 'y' : 'ies'} as they are? Entries with no amount, or whose type isn't Debit/Credit, will be skipped so you can fix them.`)) return;
+    setBulkBusy('accept');
+    try {
+      const res = await adminService.bulkAcceptSmsEvents(selectedAccountId, acceptableIds);
+      const { accepted, failed, recategorised } = res.data;
+      if (accepted) toast.success(`Accepted ${accepted} entr${accepted === 1 ? 'y' : 'ies'}`);
+      if (recategorised) toast.success(`Also categorised ${recategorised} other pending entr${recategorised === 1 ? 'y' : 'ies'}`);
+      if (failed.length) {
+        // Group identical reasons so the message stays short
+        const reasons = Object.entries(failed.reduce((acc, f) => ({ ...acc, [f.reason]: (acc[f.reason] || 0) + 1 }), {}));
+        toast.warning(`${failed.length} not accepted`, {
+          description: reasons.slice(0, 3).map(([reason, count]) => `${count} × ${reason}`).join(' · '),
+          duration: 8000,
+        });
+      }
+      await loadEvents();
+      // Keep the ones that failed selected so they can be fixed or deleted
+      setSelectedIds(failed.map((f) => f.id));
+      refreshAccounts().catch(() => {});
+    } catch (err) {
+      toast.error(err.message || 'Bulk accept failed');
+    } finally {
+      setBulkBusy(null);
+    }
+  }
+
+  async function handleBulkDelete() {
+    const n = selectedIds.length;
+    const acceptedCount = selectedRows.filter((e) => e.processingStatus === 'accepted').length;
+    const keepNote = acceptedCount ? ` The ${acceptedCount} accepted one${acceptedCount === 1 ? '' : 's'} will stay in your transactions.` : '';
+    if (!window.confirm(`Delete ${n} automated entr${n === 1 ? 'y' : 'ies'}?${keepNote}`)) return;
+    setBulkBusy('delete');
+    try {
+      const res = await adminService.bulkDeleteSmsEvents(selectedAccountId, selectedIds);
+      toast.success(`Deleted ${res.data.deleted} entr${res.data.deleted === 1 ? 'y' : 'ies'}`);
+      setSelectedIds([]);
+      await loadEvents();
+    } catch (err) {
+      toast.error(err.message || 'Bulk delete failed');
+    } finally {
+      setBulkBusy(null);
+    }
+  }
+
   function handleSaved() {
     setModal(null);
     loadEvents();
@@ -760,13 +809,20 @@ export default function AutomatedEntriesPage() {
       },
     },
     {
+      title: 'Source',
+      key: 'source',
+      render: (_, row) => <SourceCell row={row} />,
+    },
+    {
       title: 'Bank & Account',
       key: 'bank',
       render: (_, row) => {
         const matchedAcc = subAccounts.find((a) => a.id === row.accountId);
         return (
           <div>
-            <div className="text-sm font-semibold text-gray-800">{row.bank || row.sender || 'Unknown Bank'}</div>
+            <div className="text-sm font-semibold text-gray-800 truncate">
+              {row.bank || row.merchant || row.sender || 'Unknown Bank'}
+            </div>
             <div className="text-xs text-gray-400 flex items-center gap-1.5 mt-0.5">
               {row.accountLast4 && <span className="font-mono">••{row.accountLast4}</span>}
               {matchedAcc && (
@@ -803,16 +859,37 @@ export default function AutomatedEntriesPage() {
     {
       title: 'Details',
       key: 'details',
-      render: (_, row) => (
-        <div className="max-w-xs">
-          <div className="text-sm font-medium text-gray-800 truncate">
-            {row.recipient || row.merchant || row.notes || '—'}
+      render: (_, row) => {
+        const category = row.categoryId ? categories.find((c) => c.id === row.categoryId) : null;
+        const auto = row.categorySource === 'learned' || row.categorySource === 'keyword';
+        return (
+          <div className="max-w-xs">
+            <div className="text-sm font-medium text-gray-800 truncate">
+              {row.recipient || row.merchant || row.notes || '—'}
+            </div>
+            <div className="text-[11px] text-gray-400 truncate mt-0.5">
+              {[row.paymentMethod, row.reference ? `Ref ${row.reference}` : null].filter(Boolean).join(' · ') || row.parsingError || '—'}
+            </div>
+            {category && row.transactionType === 'debit' && (
+              <span
+                className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                style={{ borderColor: `${category.color}55`, backgroundColor: `${category.color}14`, color: '#374151' }}
+                title={
+                  row.categorySource === 'learned'
+                    ? 'Category learned from entries you accepted from this merchant'
+                    : row.categorySource === 'keyword'
+                      ? 'Category guessed from the merchant name'
+                      : 'Category'
+                }
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: category.color }} />
+                <span className="truncate">{category.name}</span>
+                {auto && <Sparkles size={10} className="shrink-0 text-indigo-500" />}
+              </span>
+            )}
           </div>
-          <div className="text-[11px] text-gray-400 truncate mt-0.5">
-            {[row.paymentMethod, row.reference ? `Ref ${row.reference}` : null].filter(Boolean).join(' · ') || row.parsingError || '—'}
-          </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       title: 'Amount',
@@ -924,7 +1001,7 @@ export default function AutomatedEntriesPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Automated Entries</h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Review, edit, or delete SMS alerts before accepting them into transactions
+              Review SMS alerts and Gmail payment emails before accepting them into transactions
             </p>
           </div>
         </div>
@@ -937,8 +1014,14 @@ export default function AutomatedEntriesPage() {
             <Smartphone size={15} />
             iPhone Shortcut Tokens
           </Button>
+          <Button onClick={() => setShowImportPdf(true)} className="gap-2">
+            <FileText size={15} />
+            Import PDF
+          </Button>
         </div>
       </div>
+
+      <GmailPanel userId={selectedAccountId} onImported={loadEvents} />
 
       {devices && (
         <SetupBanner
@@ -965,6 +1048,36 @@ export default function AutomatedEntriesPage() {
 
       {/* Table Card */}
       <div className="rounded-2xl border border-gray-100 bg-white overflow-hidden shadow-sm">
+        {selectedIds.length > 0 ? (
+          <div className="flex min-h-[73px] flex-wrap items-center gap-3 border-b border-indigo-100 bg-indigo-50/70 p-4">
+            <span className="text-sm font-semibold text-indigo-900">
+              {selectedIds.length} selected
+            </span>
+            <button onClick={() => setSelectedIds([])} className="text-xs font-semibold text-indigo-600 hover:underline">
+              Clear
+            </button>
+            <div className="ml-auto flex items-center gap-2">
+              <Button
+                onClick={handleBulkAccept}
+                disabled={!acceptableIds.length || Boolean(bulkBusy)}
+                className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+                title={acceptableIds.length ? undefined : 'All selected entries are already accepted'}
+              >
+                {bulkBusy === 'accept' ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                Accept {acceptableIds.length || ''}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleBulkDelete}
+                disabled={Boolean(bulkBusy)}
+                className="gap-1.5 border-red-200 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
+              >
+                {bulkBusy === 'delete' ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
+                Delete {selectedIds.length}
+              </Button>
+            </div>
+          </div>
+        ) : (
         <div className="p-4 border-b border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 bg-gray-50/30">
           <div className="relative w-full sm:max-w-xs">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -976,6 +1089,17 @@ export default function AutomatedEntriesPage() {
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
           </div>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+          <Select value={sourceFilter} onValueChange={(v) => { setSourceFilter(v); setPage(1); }}>
+            <SelectTrigger className="w-[160px] bg-white border-gray-200">
+              <SelectValue placeholder="All sources" />
+            </SelectTrigger>
+            <SelectContent>
+              {SOURCE_FILTERS.map((f) => (
+                <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Select value={typeFilter} onValueChange={(v) => { setTypeFilter(v); setPage(1); }}>
             <SelectTrigger className="w-[170px] bg-white border-gray-200">
               <SelectValue placeholder="All Types" />
@@ -987,13 +1111,20 @@ export default function AutomatedEntriesPage() {
               ))}
             </SelectContent>
           </Select>
+          </div>
         </div>
+        )}
 
         <Table
           columns={columns}
           dataSource={events}
           rowKey="id"
           loading={loading}
+          rowSelection={{
+            selectedRowKeys: selectedIds,
+            onChange: (keys) => setSelectedIds(keys),
+            columnWidth: 44,
+          }}
           size="small"
           pagination={{
             current: page,
@@ -1029,6 +1160,15 @@ export default function AutomatedEntriesPage() {
         <DevicesModal
           userId={selectedAccountId}
           onClose={() => { setShowDevices(false); loadDevices(); }}
+        />
+      )}
+
+      {showImportPdf && (
+        <ImportPdfModal
+          userId={selectedAccountId}
+          onClose={() => setShowImportPdf(false)}
+          onImported={loadEvents}
+          onOpenStatement={(id) => navigate(`/statements/${id}`)}
         />
       )}
     </div>

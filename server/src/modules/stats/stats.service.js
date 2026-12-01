@@ -1,74 +1,71 @@
 import prisma from '../../db/prisma.js';
+import {
+  dayKey,
+  daysInMonth,
+  endOfDay,
+  endOfMonth,
+  MONTHS_SHORT,
+  monthKey,
+  monthLabel,
+  parseRangeBound,
+  startOfDay,
+  startOfMonth,
+  WEEKDAYS_SHORT,
+  zonedParts,
+} from '../../utils/timezone.js';
 
 function normalizeAccountId(accountId) {
   return accountId && accountId !== 'all' ? accountId : undefined;
 }
 
-function resolveDateRange(monthStr, startDate, endDate, defaultToCurrentMonth = true) {
-  if (startDate && endDate) {
-    return {
-      start: new Date(startDate),
-      end: new Date(endDate),
-      label: 'Custom Range',
-    };
-  }
-  if (monthStr === '3months') {
-    const now = new Date();
-    return {
-      start: new Date(now.getFullYear(), now.getMonth() - 3, 1),
-      end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
-      label: 'Last 3 Months',
-    };
-  }
-  if (monthStr === '6months') {
-    const now = new Date();
-    return {
-      start: new Date(now.getFullYear(), now.getMonth() - 6, 1),
-      end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
-      label: 'Last 6 Months',
-    };
-  }
-  if (monthStr === 'all') {
-    return {
-      start: null,
-      end: null,
-      label: 'All Time',
-    };
-  }
-  if (monthStr === 'this_month') {
-    const now = new Date();
-    return {
-      start: new Date(now.getFullYear(), now.getMonth(), 1),
-      end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
-      label: 'This Month',
-    };
-  }
-  if (monthStr === 'last_month') {
-    const now = new Date();
-    return {
-      start: new Date(now.getFullYear(), now.getMonth() - 1, 1),
-      end: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59),
-      label: 'Last Month',
-    };
-  }
-  if (monthStr) {
-    const [y, m] = monthStr.split('-').map(Number);
-    const start = new Date(y, m - 1, 1);
-    return {
-      start,
-      end: new Date(y, m, 0, 23, 59, 59),
-      label: start.toLocaleString('default', { month: 'long', year: 'numeric' }),
-    };
-  }
-  if (!defaultToCurrentMonth) {
-    return { start: null, end: null, label: 'All Time' };
-  }
-  const now = new Date();
+function currentMonthRange(now = zonedParts()) {
+  const month0 = now.month - 1;
   return {
-    start: new Date(now.getFullYear(), now.getMonth(), 1),
-    end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59),
-    label: now.toLocaleString('default', { month: 'long', year: 'numeric' }),
+    start: startOfMonth(now.year, month0),
+    end: endOfMonth(now.year, month0),
+    label: monthLabel(now.year, month0),
+    kind: 'month',
+    year: now.year,
+    month0,
   };
+}
+
+/**
+ * Resolves a period selector into an instant range in the app timezone.
+ * `kind` is 'month' (one calendar month), 'range' (multi-month or custom) or 'all'.
+ * "Last N months" means the current month plus the N-1 before it.
+ */
+export function resolveDateRange(monthStr, startDate, endDate, defaultToCurrentMonth = true) {
+  if (startDate && endDate) {
+    const start = parseRangeBound(startDate, false);
+    const end = parseRangeBound(endDate, true);
+    if (start && end) return { start, end, label: 'Custom Range', kind: 'range' };
+  }
+  const now = zonedParts();
+  const lastMonths = (n, label) => ({
+    start: startOfMonth(now.year, now.month - n),
+    end: endOfMonth(now.year, now.month - 1),
+    label,
+    kind: 'range',
+  });
+  if (monthStr === '3months') return lastMonths(3, 'Last 3 Months');
+  if (monthStr === '6months') return lastMonths(6, 'Last 6 Months');
+  if (monthStr === 'all') return { start: null, end: null, label: 'All Time', kind: 'all' };
+  if (monthStr === 'this_month') return { ...currentMonthRange(now), label: 'This Month' };
+  if (monthStr === 'last_month') {
+    const s = new Date(Date.UTC(now.year, now.month - 2, 1));
+    return { ...monthRange(s.getUTCFullYear(), s.getUTCMonth()), label: 'Last Month' };
+  }
+  if (monthStr && /^\d{4}-\d{2}$/.test(monthStr)) {
+    const [y, m] = monthStr.split('-').map(Number);
+    return monthRange(y, m - 1);
+  }
+  if (!defaultToCurrentMonth) return { start: null, end: null, label: 'All Time', kind: 'all' };
+  return currentMonthRange(now);
+}
+
+function monthRange(year, month0) {
+  return { start: startOfMonth(year, month0), end: endOfMonth(year, month0), label: monthLabel(year, month0), kind: 'month', year, month0 };
 }
 
 function toDateWhere(range) {
@@ -166,84 +163,109 @@ export async function getDashboardSummary(userId, month, startDate, endDate, acc
   };
 }
 
-export async function getWeeklySpending(userId, accountId) {
+/**
+ * Sums expenses per app-timezone day with a single query.
+ */
+async function expenseTotalsByDay(userId, accWhere, start, end) {
+  const rows = await prisma.expense.findMany({
+    where: { userId, ...accWhere, date: { gte: start, lte: end } },
+    select: { date: true, amount: true },
+  });
+  const totals = {};
+  for (const r of rows) {
+    const key = dayKey(r.date);
+    totals[key] = (totals[key] || 0) + r.amount;
+  }
+  return totals;
+}
+
+async function dailySeries(userId, accountId, fromDaysAgo, toDaysAgo) {
   const accId = normalizeAccountId(accountId);
   const accWhere = accId ? { accountId: accId } : {};
-  const now = new Date();
+  const today = zonedParts();
+  const first = new Date(Date.UTC(today.year, today.month - 1, today.day - fromDaysAgo));
+  const last = new Date(Date.UTC(today.year, today.month - 1, today.day - toDaysAgo));
+  const totals = await expenseTotalsByDay(
+    userId,
+    accWhere,
+    startOfDay(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate()),
+    endOfDay(last.getUTCFullYear(), last.getUTCMonth(), last.getUTCDate())
+  );
+
   const days = [];
-
-  for (let i = 6; i >= 0; i--) {
-    const date = new Date(now);
-    date.setDate(date.getDate() - i);
-    const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59);
-
-    const result = await prisma.expense.aggregate({
-      where: { userId, ...accWhere, date: { gte: dayStart, lte: dayEnd } },
-      _sum: { amount: true },
-    });
-
-    days.push({
-      date: dayStart.toISOString().split('T')[0],
-      day: dayStart.toLocaleDateString('en', { weekday: 'short' }),
-      amount: result._sum.amount || 0,
-    });
+  for (let i = fromDaysAgo; i >= toDaysAgo; i--) {
+    const d = new Date(Date.UTC(today.year, today.month - 1, today.day - i));
+    const key = d.toISOString().slice(0, 10);
+    days.push({ date: key, day: WEEKDAYS_SHORT[d.getUTCDay()], amount: totals[key] || 0 });
   }
-
   return days;
 }
 
+export async function getWeeklySpending(userId, accountId) {
+  return dailySeries(userId, accountId, 6, 0);
+}
+
 export async function getLastWeeklySpending(userId, accountId) {
-  const accId = normalizeAccountId(accountId);
-  const accWhere = accId ? { accountId: accId } : {};
-  const now = new Date();
-  const days = [];
-
-  for (let i = 13; i >= 7; i--) {
-    const date = new Date(now);
-    date.setDate(date.getDate() - i);
-    const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59);
-
-    const result = await prisma.expense.aggregate({
-      where: { userId, ...accWhere, date: { gte: dayStart, lte: dayEnd } },
-      _sum: { amount: true },
-    });
-
-    days.push({
-      date: dayStart.toISOString().split('T')[0],
-      day: dayStart.toLocaleDateString('en', { weekday: 'short' }),
-      amount: result._sum.amount || 0,
-    });
-  }
-
-  return days;
+  return dailySeries(userId, accountId, 13, 7);
 }
 
 export async function getMonthlySummary(userId, numMonths = 6, accountId) {
   const accId = normalizeAccountId(accountId);
   const accWhere = accId ? { accountId: accId } : {};
-  const now = new Date();
+  const now = zonedParts();
   const count = Math.min(Math.max(parseInt(numMonths) || 6, 1), 12);
-  const queries = [];
+  const start = startOfMonth(now.year, now.month - count);
+  const end = endOfMonth(now.year, now.month - 1);
+  const where = { userId, ...accWhere, date: { gte: start, lte: end } };
 
+  const [incomes, expenses] = await Promise.all([
+    prisma.income.findMany({ where, select: { date: true, amount: true } }),
+    prisma.expense.findMany({ where, select: { date: true, amount: true } }),
+  ]);
+  const bucket = (rows) => rows.reduce((acc, r) => {
+    const key = monthKey(r.date);
+    acc[key] = (acc[key] || 0) + r.amount;
+    return acc;
+  }, {});
+  const incomeBy = bucket(incomes);
+  const expenseBy = bucket(expenses);
+
+  const months = [];
   for (let i = count - 1; i >= 0; i--) {
-    const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const endDate = new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59);
-    queries.push(
-      Promise.all([
-        prisma.income.aggregate({ where: { userId, ...accWhere, date: { gte: date, lte: endDate } }, _sum: { amount: true } }),
-        prisma.expense.aggregate({ where: { userId, ...accWhere, date: { gte: date, lte: endDate } }, _sum: { amount: true } }),
-      ]).then(([income, expense]) => ({
-        month: date.toLocaleDateString('en', { month: 'short' }),
-        year: date.getFullYear(),
-        income: income._sum.amount || 0,
-        expense: expense._sum.amount || 0,
-      }))
-    );
+    const d = new Date(Date.UTC(now.year, now.month - 1 - i, 1));
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    months.push({
+      month: MONTHS_SHORT[d.getUTCMonth()],
+      year: d.getUTCFullYear(),
+      key,
+      income: incomeBy[key] || 0,
+      expense: expenseBy[key] || 0,
+    });
   }
+  return months;
+}
 
-  return Promise.all(queries);
+async function weeksOfMonth(userId, accountId, year, month0) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
+  const dim = daysInMonth(year, month0);
+  const where = { userId, ...accWhere, date: { gte: startOfMonth(year, month0), lte: endOfMonth(year, month0) } };
+  const [incomes, expenses] = await Promise.all([
+    prisma.income.findMany({ where, select: { date: true, amount: true } }),
+    prisma.expense.findMany({ where, select: { date: true, amount: true } }),
+  ]);
+
+  const weeks = [
+    { label: 'Week 1', start: 1, end: 7 },
+    { label: 'Week 2', start: 8, end: 14 },
+    { label: 'Week 3', start: 15, end: 21 },
+    { label: 'Week 4', start: 22, end: dim },
+  ];
+  const sumWeek = (rows, w) => rows
+    .filter((r) => { const d = zonedParts(r.date).day; return d >= w.start && d <= w.end; })
+    .reduce((s, r) => s + r.amount, 0);
+
+  return weeks.map((w) => ({ month: w.label, income: sumWeek(incomes, w), expense: sumWeek(expenses, w) }));
 }
 
 export async function getMonthWeekly(userId, monthStr, accountId) {
@@ -251,72 +273,18 @@ export async function getMonthWeekly(userId, monthStr, accountId) {
   if (monthStr === '6months') return getMonthlySummary(userId, 6, accountId);
   if (monthStr === 'all') return getMonthlySummary(userId, 12, accountId);
 
-  const accId = normalizeAccountId(accountId);
-  const accWhere = accId ? { accountId: accId } : {};
-
-  let year, month;
-  if (monthStr) {
-    [year, month] = monthStr.split('-').map(Number);
-    month -= 1;
-  } else {
-    const now = new Date();
-    year = now.getFullYear();
-    month = now.getMonth();
+  if (monthStr && /^\d{4}-\d{2}$/.test(monthStr)) {
+    const [y, m] = monthStr.split('-').map(Number);
+    return weeksOfMonth(userId, accountId, y, m - 1);
   }
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-  const weeks = [
-    { label: 'Week 1', start: 1, end: 7 },
-    { label: 'Week 2', start: 8, end: 14 },
-    { label: 'Week 3', start: 15, end: 21 },
-    { label: 'Week 4', start: 22, end: daysInMonth },
-  ];
-
-  return Promise.all(
-    weeks.map(({ label, start, end }) => {
-      const startDate = new Date(year, month, start);
-      const endDate = new Date(year, month, end, 23, 59, 59);
-      return Promise.all([
-        prisma.income.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
-        prisma.expense.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
-      ]).then(([income, expense]) => ({
-        month: label,
-        income: income._sum.amount || 0,
-        expense: expense._sum.amount || 0,
-      }));
-    })
-  );
+  const now = zonedParts();
+  return weeksOfMonth(userId, accountId, now.year, now.month - 1);
 }
 
 export async function getLastMonthWeekly(userId, accountId) {
-  const accId = normalizeAccountId(accountId);
-  const accWhere = accId ? { accountId: accId } : {};
-  const now = new Date();
-  const year = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
-  const month = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-  const weeks = [
-    { label: 'Week 1', start: 1, end: 7 },
-    { label: 'Week 2', start: 8, end: 14 },
-    { label: 'Week 3', start: 15, end: 21 },
-    { label: 'Week 4', start: 22, end: daysInMonth },
-  ];
-
-  return Promise.all(
-    weeks.map(({ label, start, end }) => {
-      const startDate = new Date(year, month, start);
-      const endDate = new Date(year, month, end, 23, 59, 59);
-      return Promise.all([
-        prisma.income.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
-        prisma.expense.aggregate({ where: { userId, ...accWhere, date: { gte: startDate, lte: endDate } }, _sum: { amount: true } }),
-      ]).then(([income, expense]) => ({
-        month: label,
-        income: income._sum.amount || 0,
-        expense: expense._sum.amount || 0,
-      }));
-    })
-  );
+  const now = zonedParts();
+  const prev = new Date(Date.UTC(now.year, now.month - 2, 1));
+  return weeksOfMonth(userId, accountId, prev.getUTCFullYear(), prev.getUTCMonth());
 }
 
 export async function getCategoryBreakdown(userId, monthStr, startDate, endDate, accountId) {

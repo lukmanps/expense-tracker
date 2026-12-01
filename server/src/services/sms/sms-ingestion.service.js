@@ -7,6 +7,7 @@ import {
   computeMessageFingerprint,
   findDuplicateSmsEvent,
 } from './sms-deduplication.service.js';
+import { learnCategory, merchantKeyFrom, suggestCategory } from './merchant-category.service.js';
 
 function getEncryptionKey() {
   const raw = process.env.SMS_ENCRYPTION_KEY;
@@ -129,6 +130,8 @@ export const SMS_EVENT_SELECT = {
   deviceId: true,
   sender: true,
   source: true,
+  externalId: true,
+  statementId: true,
   receivedAt: true,
   bank: true,
   accountLast4: true,
@@ -145,6 +148,8 @@ export const SMS_EVENT_SELECT = {
   parsingError: true,
   accountId: true,
   categoryId: true,
+  categorySource: true,
+  merchantKey: true,
   notes: true,
   expense: { select: { id: true } },
   income: { select: { id: true } },
@@ -155,6 +160,24 @@ export const SMS_EVENT_SELECT = {
 // Duplicate detection is off unless SMS_DEDUPE_ENABLED=true
 function isDedupeEnabled() {
   return process.env.SMS_DEDUPE_ENABLED === 'true';
+}
+
+/**
+ * "Debited from a/c *6762 to a/c **3454" where ••3454 is one of the user's own accounts is a transfer,
+ * not spending, so it is held for review instead of being offered as a ready expense.
+ */
+async function markOwnAccountTransfer(tx, userId, parsed) {
+  const other = parsed.counterpartyLast4;
+  if (!other || other === parsed.accountLast4 || !['debit', 'credit'].includes(parsed.transactionType)) return parsed;
+  const own = await tx.account.findFirst({ where: { userId, last4: other }, select: { name: true } });
+  if (!own) return parsed;
+  const direction = parsed.transactionType === 'debit' ? 'to' : 'from';
+  return {
+    ...parsed,
+    transactionType: 'transfer',
+    status: 'pending_review',
+    parsingError: `Transfer ${direction} your own account ${own.name} (••${other}). Record it on the Transfers page and delete this entry, or change the type if it was a real expense or income.`,
+  };
 }
 
 /**
@@ -170,8 +193,12 @@ export async function ingestSms({
   source = 'iphone_shortcut',
   receivedAt = null,
   message,
+  parsed: preParsed = null,
+  externalId = null,
+  statementId = null,
+  notes = null,
 }) {
-  const parsed = parseBankSms(message, sender);
+  let parsed = preParsed || parseBankSms(message, sender);
   const messageFingerprint = computeMessageFingerprint(message);
   const dedupeEnabled = isDedupeEnabled();
   const computedDedupeKey = computeDedupeKey({
@@ -207,14 +234,18 @@ export async function ingestSms({
         };
       }
 
+      parsed = await markOwnAccountTransfer(tx, userId, parsed);
       const processingStatus = parsed.status === 'parsed' ? 'parsed' : 'pending_review';
       const suggestedAccountId = await resolveAccountForSms(tx, userId, null, parsed.accountLast4);
+      const suggestion = await suggestCategory(tx, userId, parsed);
 
       const smsEvent = await tx.smsEvent.create({
         data: {
           userId,
           deviceTokenId,
           deviceId: deviceId || null,
+          externalId,
+          statementId,
           sender: sender || null,
           source: source || 'iphone_shortcut',
           messageFingerprint,
@@ -235,7 +266,10 @@ export async function ingestSms({
           processingStatus,
           parsingError: parsed.parsingError || null,
           accountId: suggestedAccountId,
-          notes: buildSmsNotes(parsed),
+          categoryId: suggestion.categoryId,
+          categorySource: suggestion.categorySource,
+          merchantKey: suggestion.merchantKey,
+          notes: notes || buildSmsNotes(parsed),
         },
         select: SMS_EVENT_SELECT,
       });
@@ -271,9 +305,18 @@ export async function ingestSms({
   }
 }
 
+// Where an automated entry came from, grouped the way the review screen filters them
+export const EMAIL_SOURCES = ['gmail'];
+export const STATEMENT_SOURCES = ['pdf_upload', 'gmail_pdf'];
+
 export async function listSmsEvents(prismaClient = prisma, userId, query = {}) {
-  const { page = 1, limit = 20, status, transactionType, search } = query;
-  const where = { userId };
+  const { page = 1, limit = 20, status, transactionType, source, statementId, search } = query;
+  // Statement rows live on the Statements page; the review list only shows them when asked for one statement
+  const where = { userId, statementId: statementId || null };
+
+  if (source === 'email') where.source = { in: EMAIL_SOURCES };
+  else if (source === 'statement') where.source = { in: STATEMENT_SOURCES };
+  else if (source === 'sms') where.source = { notIn: [...EMAIL_SOURCES, ...STATEMENT_SOURCES] };
 
   if (status === 'pending') {
     where.processingStatus = { in: ['parsed', 'pending_review'] };
@@ -300,7 +343,10 @@ export async function listSmsEvents(prismaClient = prisma, userId, query = {}) {
     prismaClient.smsEvent.findMany({
       where,
       select: SMS_EVENT_SELECT,
-      orderBy: { createdAt: 'desc' },
+      // Statement rows are created together in one import, so order them by the transaction's own date
+      orderBy: source === 'statement' || statementId
+        ? [{ transactionDate: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }]
+        : { createdAt: 'desc' },
       skip: (page - 1) * limit,
       take: limit,
     }),
@@ -319,7 +365,7 @@ export async function listSmsEvents(prismaClient = prisma, userId, query = {}) {
 export async function updateSmsEvent(prismaClient = prisma, userId, id, data) {
   const existing = await prismaClient.smsEvent.findFirst({
     where: { id, userId },
-    select: { id: true, processingStatus: true },
+    select: { id: true, processingStatus: true, categoryId: true, merchant: true, recipient: true },
   });
 
   if (!existing) {
@@ -355,6 +401,17 @@ export async function updateSmsEvent(prismaClient = prisma, userId, id, data) {
 
   if (data.transactionDate !== undefined) {
     nextData.transactionDate = data.transactionDate ? new Date(data.transactionDate) : null;
+  }
+
+  // A category picked by hand is never overwritten by learned suggestions
+  if (nextData.categoryId !== undefined && nextData.categoryId !== existing.categoryId) {
+    nextData.categorySource = nextData.categoryId ? 'user' : null;
+  }
+  if (nextData.merchant !== undefined || nextData.recipient !== undefined) {
+    nextData.merchantKey = merchantKeyFrom(
+      nextData.merchant !== undefined ? nextData.merchant : existing.merchant,
+      nextData.recipient !== undefined ? nextData.recipient : existing.recipient
+    );
   }
 
   // Verify accountId ownership if provided
@@ -491,6 +548,12 @@ export async function acceptSmsEvent(prismaClient = prisma, userId, id, override
       });
     }
 
+    let recategorised = 0;
+    if (createdExpense) {
+      const key = existing.merchantKey || merchantKeyFrom(existing.merchant, finalRecipient);
+      recategorised = await learnCategory(tx, userId, key, resolvedCategoryId, existing.id);
+    }
+
     const updatedEvent = await tx.smsEvent.update({
       where: { id: existing.id },
       data: {
@@ -513,6 +576,35 @@ export async function acceptSmsEvent(prismaClient = prisma, userId, id, override
       smsEvent: updatedEvent,
       expense: createdExpense,
       income: createdIncome,
+      recategorised,
     };
   });
+}
+
+/**
+ * Accepts several entries with their current values, one at a time so each accept can teach its
+ * category to the rest. Entries that can't be accepted (no amount, type not debit/credit,
+ * already accepted) are reported with the reason instead of failing the whole batch.
+ */
+export async function bulkAcceptSmsEvents(prismaClient = prisma, userId, ids, log = console) {
+  const result = { accepted: 0, recategorised: 0, failed: [] };
+  for (const id of ids) {
+    try {
+      const r = await acceptSmsEvent(prismaClient, userId, id, {});
+      result.accepted += 1;
+      result.recategorised += r.recategorised || 0;
+    } catch (err) {
+      if (!err.statusCode || err.statusCode >= 500) log.error?.({ err: err.message, id }, 'Bulk accept failed for entry');
+      result.failed.push({ id, reason: err.statusCode && err.statusCode < 500 ? err.message : 'Unexpected error' });
+    }
+  }
+  return result;
+}
+
+/**
+ * Deletes several entries. Expenses/incomes created from accepted entries are kept.
+ */
+export async function bulkDeleteSmsEvents(prismaClient = prisma, userId, ids) {
+  const { count } = await prismaClient.smsEvent.deleteMany({ where: { userId, id: { in: ids } } });
+  return { deleted: count };
 }

@@ -1,4 +1,6 @@
 import * as adminController from './admin.controller.js';
+import { adminTargetUserId, createGmailHandlers } from '../gmail/gmail.controller.js';
+import { createBudgetHandlers } from '../budget/budget.controller.js';
 
 export default async function adminRoutes(fastify) {
   fastify.addHook('preHandler', fastify.adminOnly);
@@ -31,6 +33,13 @@ export default async function adminRoutes(fastify) {
   fastify.get('/users/:userId/stats/recent', adminController.userRecent);
   fastify.get('/users/:userId/stats/top-expenses', adminController.userTopExpenses);
   fastify.get('/users/:userId/stats/weekly', adminController.userWeekly);
+  fastify.get('/users/:userId/stats/insights', adminController.userInsights);
+
+  // Per-user budgets
+  const budgets = createBudgetHandlers(adminTargetUserId);
+  fastify.get('/users/:userId/budgets', budgets.list);
+  fastify.put('/users/:userId/budgets', budgets.set);
+  fastify.delete('/users/:userId/budgets/:id', budgets.remove);
 
   // Per-user mutations (admin write)
   fastify.post('/users/:userId/expenses', adminController.createUserExpense);
@@ -61,7 +70,19 @@ export default async function adminRoutes(fastify) {
   fastify.delete('/users/:userId/sms/devices/:id', adminController.revokeUserSmsDevice);
 
   fastify.get('/users/:userId/sms/events', adminController.userSmsEvents);
+  fastify.post('/users/:userId/sms/events/bulk-accept', adminController.bulkAcceptUserSmsEvents);
+  fastify.post('/users/:userId/sms/events/bulk-delete', adminController.bulkDeleteUserSmsEvents);
   fastify.patch('/users/:userId/sms/events/:id', adminController.updateUserSmsEvent);
   fastify.delete('/users/:userId/sms/events/:id', adminController.deleteUserSmsEvent);
   fastify.post('/users/:userId/sms/events/:id/accept', adminController.acceptUserSmsEvent);
+  fastify.post('/users/:userId/sms/import-pdf', { bodyLimit: 15 * 1024 * 1024 }, adminController.importUserPdf);
+  fastify.get('/users/:userId/sms/statements', adminController.userStatements);
+  fastify.delete('/users/:userId/sms/statements/:id', adminController.deleteUserStatement);
+
+  // Per-user Gmail import
+  const gmail = createGmailHandlers(adminTargetUserId);
+  fastify.get('/users/:userId/gmail/status', gmail.status);
+  fastify.post('/users/:userId/gmail/connect', gmail.connect);
+  fastify.post('/users/:userId/gmail/sync', gmail.sync);
+  fastify.delete('/users/:userId/gmail', gmail.disconnect);
 }

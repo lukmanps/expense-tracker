@@ -12,5 +12,6 @@ export default async function statsRoutes(fastify) {
   fastify.get('/categories', statsController.categoryBreakdown);
   fastify.get('/recent', statsController.recentActivity);
   fastify.get('/top-expenses', statsController.topExpenses);
+  fastify.get('/insights', statsController.insights);
   fastify.get('/export', statsController.exportData);
 }

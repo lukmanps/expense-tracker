@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Users, LogOut, ShieldCheck, ArrowLeftRight, Tags, Wallet, Smartphone
+  LayoutDashboard, Users, LogOut, ShieldCheck, ArrowLeftRight, Tags, Wallet, Smartphone, FileText
 } from 'lucide-react';
 import useAuthStore from '../../store/useAuthStore.js';
 import useAdminStore, { ACCOUNT_COLORS } from '../../store/useAdminStore.js';
@@ -60,6 +60,9 @@ export default function Sidebar() {
           </NavLink>
           <NavLink to="/automated-entries" className={navClass}>
             <Smartphone size={16} /> Automated
+          </NavLink>
+          <NavLink to="/statements" className={navClass}>
+            <FileText size={16} /> Statements
           </NavLink>
           <NavLink to="/categories" className={navClass}>
             <Tags size={16} /> Categories

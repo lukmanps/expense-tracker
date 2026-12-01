@@ -28,6 +28,8 @@ export const listSmsEventsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.enum(['all', 'pending', 'parsed', 'accepted', 'duplicate', 'pending_review', 'failed']).optional(),
   transactionType: z.enum(['all', 'debit', 'credit', 'refund', 'reversal', 'transfer', 'unknown']).optional(),
+  source: z.enum(['all', 'sms', 'email', 'statement']).optional(),
+  statementId: z.string().min(1).optional(),
   search: z.string().optional(),
 });
 
@@ -49,6 +51,18 @@ export const updateSmsEventSchema = z.object({
   accountId: z.string().min(1).optional().nullable(),
   categoryId: z.string().min(1).optional().nullable(),
   notes: z.string().max(500).optional().nullable(),
+});
+
+const MAX_PDF_BASE64 = Math.ceil((10 * 1024 * 1024 * 4) / 3); // 10 MB file
+
+export const importPdfSchema = z.object({
+  fileName: z.string().trim().min(1).max(200).default('document.pdf'),
+  data: z.string().min(1, 'PDF data is required').max(MAX_PDF_BASE64, 'PDF must be 10 MB or smaller'),
+  password: z.string().max(100).optional().nullable(),
+});
+
+export const bulkEventIdsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1, 'Select at least one entry').max(200, 'Select at most 200 entries at a time'),
 });
 
 export const acceptSmsEventSchema = updateSmsEventSchema.extend({

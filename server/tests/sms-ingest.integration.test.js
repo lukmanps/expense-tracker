@@ -15,6 +15,7 @@ function createInMemoryPrisma() {
     ],
     deviceTokens: [],
     smsEvents: [],
+    merchantCategoryRules: [],
     expenses: [],
     incomes: [],
   };
@@ -74,6 +75,9 @@ function createInMemoryPrisma() {
     category: {
       async findFirst({ where }) {
         return store.categories.find((c) => matchWhere(c, where)) || null;
+      },
+      async findUnique({ where }) {
+        return store.categories.find((c) => c.id === where.id) || null;
       },
       async create({ data }) {
         const row = { id: crypto.randomUUID(), createdAt: new Date(), ...data };
@@ -158,6 +162,39 @@ function createInMemoryPrisma() {
         if (idx === -1) throw new Error('Not found');
         const [removed] = store.smsEvents.splice(idx, 1);
         return removed;
+      },
+      async deleteMany({ where }) {
+        const before = store.smsEvents.length;
+        store.smsEvents = store.smsEvents.filter((e) => !(e.userId === where.userId && where.id.in.includes(e.id)));
+        return { count: before - store.smsEvents.length };
+      },
+      async updateMany({ where, data }) {
+        // Supports the categoriser's filter: status `in`, and categorySource null OR not 'user'
+        const rows = store.smsEvents.filter((e) => {
+          const { processingStatus, OR, ...rest } = where;
+          if (processingStatus?.in && !processingStatus.in.includes(e.processingStatus)) return false;
+          if (OR && !(e.categorySource == null || e.categorySource !== 'user')) return false;
+          return matchWhere(e, rest);
+        });
+        rows.forEach((e) => Object.assign(e, data));
+        return { count: rows.length };
+      },
+    },
+    merchantCategoryRule: {
+      async findUnique({ where }) {
+        const { userId, merchantKey } = where.userId_merchantKey;
+        return store.merchantCategoryRules.find((r) => r.userId === userId && r.merchantKey === merchantKey) || null;
+      },
+      async upsert({ where, create, update }) {
+        const { userId, merchantKey } = where.userId_merchantKey;
+        const existing = store.merchantCategoryRules.find((r) => r.userId === userId && r.merchantKey === merchantKey);
+        if (existing) {
+          if (update.categoryId) existing.categoryId = update.categoryId;
+          return existing;
+        }
+        const row = { id: crypto.randomUUID(), hits: 1, ...create };
+        store.merchantCategoryRules.push(row);
+        return row;
       },
     },
     expense: {
@@ -582,4 +619,118 @@ test('Integration: Duplicate detection is off by default, so a repeated Ref crea
   }
 
   assert.equal(prismaMock._store.smsEvents.length, 2);
+});
+
+test('Integration: accepting an expense teaches its category to pending and future entries from that merchant', async () => {
+  const { app, prismaMock, jwtA, tokenA } = await setupAppAndUsers();
+  const ingest = (ref) => app.inject({
+    method: 'POST',
+    url: '/api/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: {
+      message: `Debited Rs 100.00 from a/c X3454 on 22Nov26 21:03 via UPI to ALTHAF M J. Ref ${ref}.Bal Rs 88057.28. Not you?Call 18004251199 -Federal Bank`,
+      sender: 'Federal Bank',
+    },
+  });
+
+  await ingest('632621380001');
+  await ingest('632621380002');
+  const [first, second] = prismaMock._store.smsEvents;
+  assert.equal(first.merchantKey, 'althaf');
+  assert.equal(first.categoryId, null); // unknown merchant, no keyword match
+
+  const accept = await app.inject({
+    method: 'POST',
+    url: `/api/sms/events/${first.id}/accept`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { categoryId: 'food-default' },
+  });
+  assert.equal(accept.statusCode, 201);
+  assert.equal(accept.json().data.recategorised, 1);
+  assert.equal(second.categoryId, 'food-default');
+  assert.equal(second.categorySource, 'learned');
+
+  await ingest('632621380003');
+  const third = prismaMock._store.smsEvents[2];
+  assert.equal(third.categoryId, 'food-default');
+  assert.equal(third.categorySource, 'learned');
+
+  // A category picked by hand is not overwritten by later learning
+  await app.inject({
+    method: 'PATCH',
+    url: `/api/sms/events/${third.id}`,
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { categoryId: 'other-default' },
+  });
+  const edited = prismaMock._store.smsEvents.find((e) => e.id === third.id);
+  assert.equal(edited.categoryId, 'other-default');
+  assert.equal(edited.categorySource, 'user');
+});
+
+test('Integration: an HDFC debit to one of the user\'s own accounts is held as a transfer', async () => {
+  const { app, prismaMock, tokenA } = await setupAppAndUsers();
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: {
+      message: 'HDFC Bank:Rs. 15000.00 debited from a/c *6762 on 02/11/26 to a/c **3454 (UPI Ref No. 630689681289). Not you? Call on 18002586161 to report',
+      sender: 'HDFC Bank',
+    },
+  });
+  assert.equal(res.statusCode, 202); // held for review rather than ready
+  const event = prismaMock._store.smsEvents[0];
+  assert.equal(event.amount, 15000);
+  assert.equal(event.transactionType, 'transfer');
+  assert.equal(event.processingStatus, 'pending_review');
+  assert.match(event.parsingError, /own account A Federal \(••3454\)/);
+});
+
+test('Integration: bulk accept reports entries that cannot be accepted, and bulk delete only touches the user\'s own entries', async () => {
+  const { app, prismaMock, jwtA, tokenA } = await setupAppAndUsers();
+  const ingest = (message) => app.inject({
+    method: 'POST',
+    url: '/api/sms/ingest',
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { message, sender: 'Federal Bank' },
+  });
+  await ingest('Debited Rs 100.00 from a/c X3454 on 22Nov26 21:03 via UPI to ALTHAF M J. Ref 632621380101.Bal Rs 88057.28. Not you?Call 18004251199 -Federal Bank');
+  await ingest('Rs 7900 credited to your A/c XX3454 via IMPS on 13NOV2026 10:19:55 IMPS Ref no 631711950362 Bal:Rs 90658.7 -Federal Bank');
+  await ingest('Your a/c X3454 has a pending update -Federal Bank'); // no amount → cannot be accepted
+  const ids = prismaMock._store.smsEvents.map((e) => e.id);
+
+  const accept = await app.inject({
+    method: 'POST',
+    url: '/api/sms/events/bulk-accept',
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { ids },
+  });
+  assert.equal(accept.statusCode, 200);
+  const result = accept.json().data;
+  assert.equal(result.accepted, 2);
+  assert.equal(result.failed.length, 1);
+  assert.equal(result.failed[0].id, ids[2]);
+  assert.match(result.failed[0].reason, /amount|debit \(expense\) or credit/i);
+  assert.equal(prismaMock._store.expenses.length, 1);
+  assert.equal(prismaMock._store.incomes.length, 1);
+
+  // Another user's entry id in the list is ignored
+  prismaMock._store.smsEvents.push({ id: 'other-user-event', userId: 'user-b', dedupeKey: 'x', processingStatus: 'parsed' });
+  const del = await app.inject({
+    method: 'POST',
+    url: '/api/sms/events/bulk-delete',
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { ids: [...ids, 'other-user-event'] },
+  });
+  assert.equal(del.json().data.deleted, 3);
+  assert.deepEqual(prismaMock._store.smsEvents.map((e) => e.id), ['other-user-event']);
+  assert.equal(prismaMock._store.expenses.length, 1); // accepted transactions are kept
+
+  const empty = await app.inject({
+    method: 'POST',
+    url: '/api/sms/events/bulk-delete',
+    headers: { authorization: `Bearer ${jwtA}` },
+    payload: { ids: [] },
+  });
+  assert.equal(empty.statusCode, 400);
 });

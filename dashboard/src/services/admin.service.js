@@ -171,8 +171,50 @@ export const adminService = {
     isAdminMode() ? api.patch(`/admin/users/${userId}/sms/events/${id}`, data) : api.patch(`/sms/events/${id}`, data),
   deleteSmsEvent: (userId, id) =>
     isAdminMode() ? api.delete(`/admin/users/${userId}/sms/events/${id}`) : api.delete(`/sms/events/${id}`),
+  bulkAcceptSmsEvents: (userId, ids) =>
+    isAdminMode()
+      ? api.post(`/admin/users/${userId}/sms/events/bulk-accept`, { ids })
+      : api.post('/sms/events/bulk-accept', { ids }),
+  bulkDeleteSmsEvents: (userId, ids) =>
+    isAdminMode()
+      ? api.post(`/admin/users/${userId}/sms/events/bulk-delete`, { ids })
+      : api.post('/sms/events/bulk-delete', { ids }),
+  userStatements: (userId) =>
+    isAdminMode() ? api.get(`/admin/users/${userId}/sms/statements`) : api.get('/sms/statements'),
+  deleteStatement: (userId, id) =>
+    isAdminMode() ? api.delete(`/admin/users/${userId}/sms/statements/${id}`) : api.delete(`/sms/statements/${id}`),
+  importPdf: (userId, data) =>
+    isAdminMode() ? api.post(`/admin/users/${userId}/sms/import-pdf`, data) : api.post('/sms/import-pdf', data),
   acceptSmsEvent: (userId, id, data) =>
     isAdminMode()
       ? api.post(`/admin/users/${userId}/sms/events/${id}/accept`, data || {})
       : api.post(`/sms/events/${id}/accept`, data || {}),
+
+  // Statistics insights & budgets
+  userInsights: async (userId, params) => {
+    const query = { ...params, accountId: cleanAccountId(params?.accountId) };
+    if (isAdminMode()) return api.get(`/admin/users/${userId}/stats/insights`, query);
+    const res = await api.get('/stats/insights', query);
+    return res.data;
+  },
+  userBudgets: async (userId, month) => {
+    const res = isAdminMode()
+      ? await api.get(`/admin/users/${userId}/budgets`, { month })
+      : await api.get('/budgets', { month });
+    return res.data;
+  },
+  setBudget: (userId, data) =>
+    isAdminMode() ? api.put(`/admin/users/${userId}/budgets`, data) : api.put('/budgets', data),
+  deleteBudget: (userId, id) =>
+    isAdminMode() ? api.delete(`/admin/users/${userId}/budgets/${id}`) : api.delete(`/budgets/${id}`),
+
+  // Gmail payment-email import
+  gmailStatus: (userId) =>
+    isAdminMode() ? api.get(`/admin/users/${userId}/gmail/status`) : api.get('/gmail/status'),
+  gmailConnect: (userId) =>
+    isAdminMode() ? api.post(`/admin/users/${userId}/gmail/connect`, {}) : api.post('/gmail/connect', {}),
+  gmailSync: (userId) =>
+    isAdminMode() ? api.post(`/admin/users/${userId}/gmail/sync`, {}) : api.post('/gmail/sync', {}),
+  gmailDisconnect: (userId) =>
+    isAdminMode() ? api.delete(`/admin/users/${userId}/gmail`) : api.delete('/gmail'),
 };

@@ -34,6 +34,12 @@ export default async function smsRoutes(fastify, opts = {}) {
   fastify.delete('/devices/:id', { preHandler: [fastify.authenticate] }, controller.revokeDevice);
 
   fastify.get('/events', { preHandler: [fastify.authenticate] }, controller.listEvents);
+  fastify.post('/events/bulk-accept', { preHandler: [fastify.authenticate] }, controller.bulkAccept);
+  fastify.post('/events/bulk-delete', { preHandler: [fastify.authenticate] }, controller.bulkDelete);
+  // PDF statements / invoices, sent as base64 JSON (bodyLimit covers a 10 MB file)
+  fastify.post('/import-pdf', { preHandler: [fastify.authenticate], bodyLimit: 15 * 1024 * 1024 }, controller.importPdf);
+  fastify.get('/statements', { preHandler: [fastify.authenticate] }, controller.listStatements);
+  fastify.delete('/statements/:id', { preHandler: [fastify.authenticate] }, controller.deleteStatement);
   fastify.patch('/events/:id', { preHandler: [fastify.authenticate] }, controller.updateEvent);
   fastify.delete('/events/:id', { preHandler: [fastify.authenticate] }, controller.deleteEvent);
   fastify.post('/events/:id/accept', { preHandler: [fastify.authenticate] }, controller.acceptEvent);

@@ -8,6 +8,7 @@ function getPageTitle(pathname, users, isAdmin) {
   if (pathname === '/' || pathname === '') return 'Dashboard';
   if (pathname === '/transactions') return 'Transactions';
   if (pathname === '/automated-entries') return 'Automated Entries';
+  if (pathname.startsWith('/statements')) return 'Statements';
   if (pathname === '/categories') return 'Categories';
   if (pathname === '/accounts') return isAdmin ? 'Customers' : 'Accounts';
   if (pathname.startsWith('/accounts/')) {
