@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { learnCategory, merchantKeyFrom, suggestCategory } from '../src/services/sms/merchant-category.service.js';
 import { cleanDescription, parseStatementLines } from '../src/parsers/statement.parser.js';
 import { extractPdfLines } from '../src/services/pdf/pdf-text.js';
+import { bankOfAccountName, maskedCardSuffix } from '../src/parsers/email-payment.parser.js';
 
 // --- Minimal PDF writer for tests: one page, Helvetica, one text run per line ---
 function buildPdf(lines) {
@@ -153,6 +154,22 @@ test('parseStatementLines reads a Federal Bank statement whose amount columns ha
   assert.equal(rows[2].reference, '629219474519');
 });
 
+test('parseStatementLines reads an HDFC credit-card statement with icon-font glyphs', () => {
+  // ₹ is rendered as "C", each row ends with an icon glyph, credits carry a "+", and a time follows the date
+  const { mode, rows } = parseStatementLines([
+    'DATE & TIME  TRANSACTION DESCRIPTION  REWARDS  AMOUNT  PI',
+    '19/10/2026| 21:19  UPI-SWIGGY LIMITED BANGALORE s  C 300.00 l',
+    '31/10/2026| 12:16  KUMARA MADHAVAM PETRO  C 151.77 l',
+    '02/11/2026| 11:09  BPPY CC PAYMENT DP216306M2XX8D87 (Ref# 957321010597071)  + C 7,392.00 l',
+    '14/11/2026| 00:00  IGST-VPS,ASSESS NB:06,00000140850778 (Ref# 09999999981114013138341)  C 87.00  l',
+    '140850778  25/05/2026  C30,000.00  6 Months  20%  C0.00  C0.00',
+  ]);
+  assert.equal(mode, 'card');
+  assert.deepEqual(rows.map((r) => [r.amount, r.type]), [[300, 'debit'], [151.77, 'debit'], [7392, 'credit'], [87, 'debit']]);
+  assert.equal(rows[1].description, 'KUMARA MADHAVAM PETRO');
+  assert.deepEqual(rows[2].date, { y: 2026, m: 11, d: 2 });
+});
+
 test('parseStatementLines reads a credit-card statement with Cr markers', () => {
   const { mode, rows } = parseStatementLines([
     'Statement Date 15 Oct 2026   Total Amount Due 12,345.00',
@@ -185,4 +202,24 @@ test('extractPdfLines reads text lines from a real PDF, keeping column gaps', as
 
 test('extractPdfLines rejects files that are not PDFs', async () => {
   await assert.rejects(() => extractPdfLines(Buffer.from('not a pdf')), (err) => err.name === 'InvalidPdf' && err.statusCode === 400);
+});
+
+test('extractPdfLines opens a password-protected statement only with the right password', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const pdf = await readFile(new URL('./fixtures/locked-card-statement.pdf', import.meta.url)); // password TEST0101 (AES-256)
+  await assert.rejects(() => extractPdfLines(pdf), (err) => err.name === 'PasswordRequired' && err.statusCode === 422);
+  await assert.rejects(() => extractPdfLines(pdf, 'wrong'), (err) => err.name === 'PasswordIncorrect');
+  const lines = await extractPdfLines(pdf, 'TEST0101');
+  const { mode, rows } = parseStatementLines(lines);
+  assert.equal(mode, 'card');
+  assert.deepEqual(rows.map((r) => [r.amount, r.type]), [[440, 'debit'], [1500, 'debit'], [5000, 'credit']]);
+});
+
+test('statement-to-account matching helpers', () => {
+  assert.equal(maskedCardSuffix('6529XXXXXXXXXX33_14-11-2026_908.pdf'), '33');
+  assert.equal(maskedCardSuffix('Card No 4321 XXXX XXXX 1833'), '1833');
+  assert.equal(maskedCardSuffix('Statement of A/C 200501XXXX3454'), null); // account numbers mask fewer digits
+  assert.equal(bankOfAccountName('HDFC Salary Account'), 'HDFC Bank');
+  assert.equal(bankOfAccountName('Federal Wallet'), 'Federal Bank');
+  assert.equal(bankOfAccountName('Cash'), null);
 });

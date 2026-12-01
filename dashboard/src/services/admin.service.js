@@ -181,6 +181,8 @@ export const adminService = {
       : api.post('/sms/events/bulk-delete', { ids }),
   userStatements: (userId) =>
     isAdminMode() ? api.get(`/admin/users/${userId}/sms/statements`) : api.get('/sms/statements'),
+  updateStatement: (userId, id, data) =>
+    isAdminMode() ? api.patch(`/admin/users/${userId}/sms/statements/${id}`, data) : api.patch(`/sms/statements/${id}`, data),
   deleteStatement: (userId, id) =>
     isAdminMode() ? api.delete(`/admin/users/${userId}/sms/statements/${id}`) : api.delete(`/sms/statements/${id}`),
   importPdf: (userId, data) =>

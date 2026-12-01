@@ -1,5 +1,5 @@
 import { importPdf } from '../../services/pdf/pdf-import.service.js';
-import { deleteStatement, listStatements } from '../../services/pdf/statement.service.js';
+import { assignStatementAccount, deleteStatement, listStatements } from '../../services/pdf/statement.service.js';
 import { getInsights } from '../stats/stats-insights.service.js';
 import * as adminService from './admin.service.js';
 import prisma from '../../db/prisma.js';
@@ -10,6 +10,7 @@ import {
   acceptSmsEventSchema,
   bulkEventIdsSchema,
   importPdfSchema,
+  updateStatementSchema,
   createDeviceTokenSchema,
   listSmsEventsQuerySchema,
   updateSmsEventSchema,
@@ -349,6 +350,8 @@ export async function importUserPdf(request, reply) {
     buffer: Buffer.from(payload.data, 'base64'),
     password: payload.password || undefined,
     fileName: payload.fileName,
+    accountId: payload.accountId || null,
+    savePassword: payload.savePassword,
   });
   return reply.send({ data: result });
 }
@@ -365,6 +368,11 @@ export async function bulkDeleteUserSmsEvents(request, reply) {
 
 export async function userStatements(request, reply) {
   return reply.send({ data: await listStatements(request.params.userId) });
+}
+
+export async function updateUserStatement(request, reply) {
+  const { accountId } = updateStatementSchema.parse(request.body || {});
+  return reply.send({ data: await assignStatementAccount(request.params.userId, request.params.id, accountId) });
 }
 
 export async function deleteUserStatement(request, reply) {

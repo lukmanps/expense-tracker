@@ -15,10 +15,11 @@ import {
   revokeDeviceToken,
 } from './device-token.service.js';
 import { importPdf } from '../../services/pdf/pdf-import.service.js';
-import { deleteStatement, listStatements } from '../../services/pdf/statement.service.js';
+import { assignStatementAccount, deleteStatement, listStatements } from '../../services/pdf/statement.service.js';
 import {
   bulkEventIdsSchema,
   importPdfSchema,
+  updateStatementSchema,
   acceptSmsEventSchema,
   createDeviceTokenSchema,
   ingestSmsSchema,
@@ -135,6 +136,8 @@ export function createSmsController(prismaClient = prisma) {
         buffer: Buffer.from(payload.data, 'base64'),
         password: payload.password || undefined,
         fileName: payload.fileName,
+        accountId: payload.accountId || null,
+        savePassword: payload.savePassword,
       });
       return reply.send({ data: result });
     },
@@ -151,6 +154,11 @@ export function createSmsController(prismaClient = prisma) {
 
     async listStatements(request, reply) {
       return reply.send({ data: await listStatements(request.user.id) });
+    },
+
+    async updateStatement(request, reply) {
+      const { accountId } = updateStatementSchema.parse(request.body || {});
+      return reply.send({ data: await assignStatementAccount(request.user.id, request.params.id, accountId) });
     },
 
     async deleteStatement(request, reply) {

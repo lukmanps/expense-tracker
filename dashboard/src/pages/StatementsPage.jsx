@@ -48,6 +48,21 @@ function StatementDetail({ userId, statement, subAccounts, categories, onBack, o
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkBusy, setBulkBusy] = useState(null);
   const [modal, setModal] = useState(null);
+  const [movingAccount, setMovingAccount] = useState(false);
+
+  async function moveToAccount(value) {
+    setMovingAccount(true);
+    try {
+      await adminService.updateStatement(userId, statement.id, { accountId: value === 'none' ? null : value });
+      toast.success(value === 'none' ? 'Statement unlinked from its account' : 'Statement moved');
+      onChanged();
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Could not change the account');
+    } finally {
+      setMovingAccount(false);
+    }
+  }
 
   useEffect(() => { load(); }, [statement.id, page, pageSize, search, statusFilter, typeFilter]);
   useEffect(() => { setSelectedIds([]); }, [statement.id, page, pageSize, search, statusFilter, typeFilter]);
@@ -229,9 +244,23 @@ function StatementDetail({ userId, statement, subAccounts, categories, onBack, o
   return (
     <div className="space-y-5">
       <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-        <button onClick={onBack} className="mb-4 inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-gray-800">
-          <ArrowLeft size={14} /> All statements
-        </button>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <button onClick={onBack} className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-gray-800">
+            <ArrowLeft size={14} /> All statements
+          </button>
+          <div className="flex items-center gap-2 text-xs text-gray-500">
+            Account
+            <Select value={statement.account?.id || 'none'} onValueChange={moveToAccount} disabled={movingAccount}>
+              <SelectTrigger className="h-8 w-[220px] border-gray-200 bg-white text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Not linked</SelectItem>
+                {subAccounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>{a.name}{a.last4 ? ` ••${a.last4}` : ''}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
         <div className="grid items-center gap-5 md:grid-cols-[minmax(0,2fr)_auto_auto_minmax(0,1.2fr)_auto]">
           <StatementTitle statement={statement} size="lg" />
           <div>
@@ -433,6 +462,7 @@ export default function StatementsPage() {
       ) : (
         <StatementsList
           statements={statements}
+          accounts={subAccounts}
           loading={loading}
           onOpen={(s) => navigate(`/statements/${s.id}`)}
           onDelete={handleDelete}
@@ -443,6 +473,7 @@ export default function StatementsPage() {
       {showImport && (
         <ImportPdfModal
           userId={selectedAccountId}
+          accounts={subAccounts}
           onClose={() => setShowImport(false)}
           onImported={loadStatements}
           onOpenStatement={(id) => { setShowImport(false); loadStatements(); navigate(`/statements/${id}`); }}

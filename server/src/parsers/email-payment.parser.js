@@ -83,6 +83,25 @@ export function senderDisplayName(from) {
   return domain ? domain[1].charAt(0).toUpperCase() + domain[1].slice(1) : raw;
 }
 
+// Short names people use for their accounts ("HDFC Salary Account", "Federal savings")
+const BANK_SHORT_NAMES = [
+  [/\bfederal\b|\bfedbank\b/i, 'Federal Bank'], [/\bhdfc\b/i, 'HDFC Bank'], [/\bicici\b/i, 'ICICI Bank'],
+  [/\bsbi\b|state bank/i, 'SBI'], [/\baxis\b/i, 'Axis Bank'], [/\bkotak\b/i, 'Kotak Bank'], [/\bidfc\b/i, 'IDFC First Bank'],
+  [/\bindusind\b/i, 'IndusInd Bank'], [/\byes\s*bank\b/i, 'Yes Bank'], [/\bidbi\b/i, 'IDBI Bank'], [/\bpnb\b/i, 'PNB'],
+  [/\bcanara\b/i, 'Canara Bank'], [/\bbaroda\b|\bbob\b/i, 'Bank of Baroda'], [/\bunion\s*bank\b/i, 'Union Bank'],
+  [/\bau\s*(?:small|bank)\b/i, 'AU Bank'], [/\brbl\b/i, 'RBL Bank'],
+];
+
+/** Bank behind a user's own account name; looser than detectBank, which scans message text. */
+export function bankOfAccountName(name) {
+  return detectBank(name) || BANK_SHORT_NAMES.find(([re]) => re.test(name || ''))?.[1] || null;
+}
+
+/** Last digits of a masked card number like "6529XXXXXXXXXX33" or "4321 XXXX XXXX 1833". */
+export function maskedCardSuffix(text) {
+  return String(text || '').match(/(?<!\d)\d{4}[\sX*x]{6,}?(\d{2,4})(?!\d)/)?.[1] || null;
+}
+
 export function detectBank(...texts) {
   for (const b of KNOWN_BANKS) {
     if (texts.some((t) => b.pattern.test(t || ''))) return b.name;

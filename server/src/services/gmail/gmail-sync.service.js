@@ -1,7 +1,9 @@
 import prisma from '../../db/prisma.js';
 import { ingestSms } from '../sms/sms-ingestion.service.js';
 import { parsePaymentEmail } from '../../parsers/email-payment.parser.js';
-import { extractEmail, isPaymentDocumentEmail, isPaymentEmail, PAYMENT_SEARCH_QUERY, STATEMENT_HINT } from './gmail-message.js';
+import {
+  DOCUMENT_SEARCH_QUERY, extractEmail, hasSkippedLabel, isPaymentDocumentEmail, isPaymentEmail, PAYMENT_SEARCH_QUERY, STATEMENT_HINT,
+} from './gmail-message.js';
 import { importPdf } from '../pdf/pdf-import.service.js';
 import {
   createGmailApi,
@@ -18,6 +20,11 @@ const WATCH_RENEW_MARGIN_MS = 24 * 60 * 60 * 1000;
 const BACKFILL_MAX_MESSAGES = 300;
 const FETCH_CONCURRENCY = 4;
 const REAUTH_MESSAGE = 'Gmail access expired or was revoked. Reconnect Gmail to resume importing.';
+const SWEEP_MAX_MESSAGES = 25;
+
+// Statement emails already tried this process lifetime, keyed by `${userId}:${messageId}`, with the
+// saved-password fingerprint at the time; they are only downloaded again once a password changes.
+const sweepMemo = new Map();
 
 const CONNECTION_PUBLIC_SELECT = {
   email: true,
@@ -118,11 +125,13 @@ function buildEmailNotes(email, parsed) {
 }
 
 /**
- * Imports the PDF attachments of one email. Password-protected statements can't be opened
- * automatically; they are counted so the user can be told to upload them by hand.
+ * Imports the PDF attachments of one email. PDFs that no saved password opens are recorded in
+ * `stats.lockedIds` so the user is told to save the password.
+ * @returns {Promise<{ imported: boolean, handled: boolean }>} new rows were created / every PDF was read
  */
 async function importAttachments(api, userId, id, email, stats, log) {
   let imported = false;
+  let handled = email.attachments.length > 0;
   for (let n = 0; n < email.attachments.length; n++) {
     const att = email.attachments[n];
     try {
@@ -134,16 +143,18 @@ async function importAttachments(api, userId, id, email, stats, log) {
         source: 'gmail_pdf',
         externalPrefix: `gmail:${id}:pdf${n}`,
         sender: email.from.slice(0, 200) || null,
+        passwordHint: email.subject,
         requireAmount: true,
       });
       if (result.imported > 0) imported = true;
     } catch (err) {
-      if (err.name === 'PasswordRequired' || err.name === 'PasswordIncorrect') stats.lockedPdfs += 1;
+      handled = false;
+      if (err.name === 'PasswordRequired' || err.name === 'PasswordIncorrect') stats.lockedIds.add(id);
       else if (err.statusCode && err.statusCode < 500) log.warn?.({ err: err.message, userId }, 'Skipped unreadable Gmail PDF');
       else throw err;
     }
   }
-  return imported;
+  return { imported, handled };
 }
 
 async function importMessage(api, userId, id, stats, log) {
@@ -165,7 +176,7 @@ async function importMessage(api, userId, id, stats, log) {
   if (email.attachments.length && (isStatement || parsed.amount == null)) {
     const fromPdf = await importAttachments(api, userId, id, email, stats, log);
     // A statement email's "total due" is not a spend, so never fall back to its body
-    if (fromPdf || isStatement) return fromPdf;
+    if (fromPdf.imported || fromPdf.handled || isStatement) return fromPdf.imported;
   }
   if (!bodyIsPayment) return false;
 
@@ -180,6 +191,64 @@ async function importMessage(api, userId, id, stats, log) {
     notes: buildEmailNotes(email, parsed),
   });
   return result.outcome !== 'duplicate';
+}
+
+/** Changes whenever a statement password is saved, changed or removed on any of the user's accounts. */
+async function passwordFingerprint(userId) {
+  const accounts = await prisma.account.findMany({
+    where: { userId, statementPasswordEncrypted: { not: null } },
+    select: { id: true, updatedAt: true },
+    orderBy: { id: 'asc' },
+  });
+  return accounts.map((a) => `${a.id}@${a.updatedAt.getTime()}`).join(',');
+}
+
+/**
+ * Statement/invoice emails can be missed by incremental sync: they may have arrived before
+ * attachment support, or been locked until a password was saved. Each sync re-checks recent ones
+ * that produced nothing yet.
+ */
+async function sweepDocumentEmails(api, userId, stats, log) {
+  const days = Math.max(getGmailConfig().backfillDays, 45);
+  const res = await api.listMessages({ q: `${DOCUMENT_SEARCH_QUERY} newer_than:${days}d`, maxResults: SWEEP_MAX_MESSAGES });
+  const ids = (res.messages || []).map((m) => m.id);
+  if (!ids.length) return 0;
+
+  const done = await prisma.smsEvent.findMany({
+    where: { userId, OR: ids.map((id) => ({ externalId: { startsWith: `gmail:${id}` } })) },
+    select: { externalId: true },
+  });
+  const doneIds = new Set(done.map((e) => e.externalId.split(':')[1]));
+  const fingerprint = await passwordFingerprint(userId);
+
+  let imported = 0;
+  for (const id of ids.filter((x) => !doneIds.has(x))) {
+    const key = `${userId}:${id}`;
+    const memo = sweepMemo.get(key);
+    if (memo?.fingerprint === fingerprint) {
+      if (memo.locked) stats.lockedIds.add(id);
+      continue;
+    }
+    let message;
+    try {
+      message = await api.getMessage(id);
+    } catch (err) {
+      if (err?.response?.status === 404) continue;
+      throw err;
+    }
+    const email = extractEmail(message);
+    if (!email.attachments.length || hasSkippedLabel(email)) {
+      sweepMemo.set(key, { fingerprint, locked: false });
+      continue;
+    }
+    // The incremental pass may already have tried (and failed) this email in the same sync
+    stats.lockedIds.delete(id);
+    const result = await importAttachments(api, userId, id, email, stats, log);
+    if (result.imported) imported += 1;
+    // Remember it so it is only downloaded again after a statement password changes
+    sweepMemo.set(key, { fingerprint, locked: stats.lockedIds.has(id) });
+  }
+  return imported;
 }
 
 async function runSync(userId, log) {
@@ -211,11 +280,13 @@ async function runSync(userId, log) {
     const pending = batch.ids.filter((id) => !seen.has(`gmail:${id}`));
 
     let imported = 0;
-    const stats = { lockedPdfs: 0 };
+    const stats = { lockedIds: new Set() };
     for (let i = 0; i < pending.length; i += FETCH_CONCURRENCY) {
       const results = await Promise.all(pending.slice(i, i + FETCH_CONCURRENCY).map((id) => importMessage(api, userId, id, stats, log)));
       imported += results.filter(Boolean).length;
     }
+    imported += await sweepDocumentEmails(api, userId, stats, log);
+    const lockedPdfs = stats.lockedIds.size;
 
     const nextHistoryId =
       conn.historyId && compareHistoryIds(conn.historyId, batch.historyId) > 0 ? conn.historyId : batch.historyId;
@@ -224,15 +295,15 @@ async function runSync(userId, log) {
       data: {
         historyId: nextHistoryId ? String(nextHistoryId) : conn.historyId,
         lastSyncedAt: new Date(),
-        lastError: stats.lockedPdfs
-          ? `${stats.lockedPdfs} password-protected PDF${stats.lockedPdfs === 1 ? ' was' : 's were'} skipped. Download ${stats.lockedPdfs === 1 ? 'it' : 'them'} from Gmail and use Import PDF with the password.`
+        lastError: lockedPdfs
+          ? `${lockedPdfs} password-protected statement${lockedPdfs === 1 ? '' : 's'} could not be opened. Save the statement password on the account (Edit account) and sync again.`
           : null,
         importedCount: { increment: imported },
       },
     });
 
     await ensureWatch(userId, api, conn.watchExpiration, log);
-    return { imported, scanned: pending.length, lockedPdfs: stats.lockedPdfs };
+    return { imported, scanned: pending.length, lockedPdfs };
   } catch (err) {
     if (isAuthRevokedError(err)) {
       await prisma.gmailConnection.update({ where: { userId }, data: { status: 'reauth_required', lastError: REAUTH_MESSAGE } });

@@ -17,6 +17,11 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const DOCUMENT_HINT = /\b(statement|invoice|receipt|bill|tax invoice|order|payment)\b/i;
 export const STATEMENT_HINT = /\bstatement\b/i;
 
+// Emails with PDF statements/invoices, re-checked on every sync (see sweepDocumentEmails)
+export const DOCUMENT_SEARCH_QUERY =
+  'has:attachment filename:pdf -in:sent -in:chats -category:promotions -category:social ' +
+  '(statement OR estatement OR invoice OR receipt OR bill)';
+
 function decodeBase64Url(data) {
   if (!data) return '';
   return Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');

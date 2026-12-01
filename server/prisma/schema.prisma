@@ -41,8 +41,11 @@ model Account {
   initialBalance Float    @default(0) @map("initial_balance")
   color          String   @default("#6366f1")
   isDefault      Boolean  @default(false) @map("is_default")
+  // Encrypted password for this account's statement PDFs; omitted from every query by default (see db/prisma.js)
+  statementPasswordEncrypted String? @map("statement_password_encrypted")
   userId         String   @map("user_id")
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  statements     Statement[]
   incomes        Income[]
   expenses       Expense[]
   transactions   Transaction[]
@@ -302,6 +305,8 @@ model Statement {
   source         String // "pdf_upload" | "gmail_pdf"
   bank           String?
   accountLast4   String?    @map("account_last4")
+  accountId      String?    @map("account_id")
+  account        Account?   @relation(fields: [accountId], references: [id], onDelete: SetNull)
   statementType  String     @map("statement_type") // "bank" | "card"
   periodStart    DateTime?  @map("period_start")
   periodEnd      DateTime?  @map("period_end")
@@ -312,5 +317,6 @@ model Statement {
 
   @@unique([userId, externalPrefix])
   @@index([userId, createdAt])
+  @@index([accountId])
   @@map("statements")
 }

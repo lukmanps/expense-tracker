@@ -19,6 +19,7 @@ export async function listStatements(userId) {
       periodEnd: true,
       rowCount: true,
       createdAt: true,
+      account: { select: { id: true, name: true, color: true, type: true, last4: true } },
     },
   });
   if (!statements.length) return [];
@@ -30,6 +31,7 @@ export async function listStatements(userId) {
     : [];
   const bankFor = (s) => {
     if (s.bank) return s.bank;
+    if (s.account) return detectBank(s.account.name) || s.account.name;
     const account = accounts.find((a) => a.last4 === s.accountLast4);
     return account ? detectBank(account.name) || account.name : null;
   };
@@ -56,6 +58,25 @@ export async function listStatements(userId) {
       needsReview: count((g) => g.processingStatus === 'pending_review'),
     };
   });
+}
+
+/**
+ * Moves a statement (and its not-yet-accepted entries) to another of the user's accounts, or unassigns it.
+ */
+export async function assignStatementAccount(userId, id, accountId) {
+  const statement = await prisma.statement.findFirst({ where: { id, userId }, select: { id: true } });
+  if (!statement) throw Object.assign(new Error('Statement not found'), { statusCode: 404 });
+  if (accountId) {
+    const account = await prisma.account.findFirst({ where: { id: accountId, userId }, select: { id: true } });
+    if (!account) throw Object.assign(new Error('Account not found'), { statusCode: 404 });
+  }
+  await prisma.$transaction([
+    prisma.statement.update({ where: { id }, data: { accountId } }),
+    ...(accountId
+      ? [prisma.smsEvent.updateMany({ where: { userId, statementId: id, processingStatus: { not: 'accepted' } }, data: { accountId } })]
+      : []),
+  ]);
+  return { id, accountId };
 }
 
 /**

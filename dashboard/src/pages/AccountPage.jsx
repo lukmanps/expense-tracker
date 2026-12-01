@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { 
   Wallet, TrendingUp, TrendingDown, Clock, ArrowRight, Loader2, 
   ArrowUpRight, ArrowDownLeft, ArrowLeftRight, 
-  PieChart as PieChartIcon, Plus, Pencil, Trash2, X, Star
+  PieChart as PieChartIcon, Plus, Pencil, Trash2, X, Star, Lock, CheckCircle2
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, 
@@ -81,7 +81,8 @@ export default function AccountPage() {
   const [loading, setLoading] = useState(true);
 
   const [accModal, setAccModal] = useState(null); // null | { mode: 'create'|'edit', item?: obj }
-  const [accForm, setAccForm] = useState({ name: '', type: 'bank', last4: '', initialBalance: '0', color: '#6366f1', isDefault: false });
+  const [accForm, setAccForm] = useState({ name: '', type: 'bank', last4: '', initialBalance: '0', color: '#6366f1', isDefault: false, statementPassword: '', removePassword: false });
+  const [showPasswordInput, setShowPasswordInput] = useState(false);
   const [savingAcc, setSavingAcc] = useState(false);
 
   useEffect(() => {
@@ -118,7 +119,10 @@ export default function AccountPage() {
       initialBalance: '0',
       color: PRESET_COLORS[subAccounts.length % PRESET_COLORS.length],
       isDefault: subAccounts.length === 0,
+      statementPassword: '',
+      removePassword: false,
     });
+    setShowPasswordInput(false);
     setAccModal({ mode: 'create' });
   }
 
@@ -130,7 +134,10 @@ export default function AccountPage() {
       initialBalance: String(item.initialBalance ?? 0),
       color: item.color || '#6366f1',
       isDefault: Boolean(item.isDefault),
+      statementPassword: '',
+      removePassword: false,
     });
+    setShowPasswordInput(false);
     setAccModal({ mode: 'edit', item });
   }
 
@@ -154,6 +161,12 @@ export default function AccountPage() {
         initialBalance: parseFloat(accForm.initialBalance) || 0,
         color: accForm.color,
         isDefault: accForm.isDefault,
+        // Write-only: only sent when changed; the saved password is never loaded back into the form
+        ...(accForm.removePassword
+          ? { statementPassword: null }
+          : accForm.statementPassword
+            ? { statementPassword: accForm.statementPassword }
+            : {}),
       };
       if (accModal.mode === 'edit') {
         await adminService.updateAccount(userId, accModal.item.id, payload);
@@ -286,6 +299,7 @@ export default function AccountPage() {
                     <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: acc.color || '#6366f1' }} />
                     <span className="text-sm font-bold text-gray-800 truncate">{acc.name}</span>
                     {acc.last4 && <span className="text-xs font-mono text-gray-400 shrink-0">••{acc.last4}</span>}
+                    {acc.hasStatementPassword && <Lock size={11} className="shrink-0 text-gray-400" title="Statement password saved" />}
                   </div>
                   <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <button
@@ -616,6 +630,36 @@ export default function AccountPage() {
                   ))}
                 </div>
               </div>
+              {(accForm.type === 'bank' || accForm.type === 'card' || accForm.type === 'savings') && (
+                <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-3">
+                  <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    <Lock size={12} /> Statement PDF password
+                  </label>
+                  <p className="mb-2 text-[11px] text-gray-500">
+                    Used to open this account&apos;s password-protected statements, whether uploaded or synced from Gmail. Stored encrypted.
+                  </p>
+                  {accModal?.item?.hasStatementPassword && !showPasswordInput && !accForm.removePassword ? (
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-600"><CheckCircle2 size={14} /> Saved</span>
+                      <button type="button" onClick={() => setShowPasswordInput(true)} className="text-xs font-semibold text-primary hover:underline">Change</button>
+                      <button type="button" onClick={() => setAccForm({ ...accForm, removePassword: true, statementPassword: '' })} className="text-xs font-semibold text-red-500 hover:underline">Remove</button>
+                    </div>
+                  ) : accForm.removePassword ? (
+                    <div className="flex items-center gap-2 text-sm text-gray-600">
+                      Password will be removed when you save.
+                      <button type="button" onClick={() => setAccForm({ ...accForm, removePassword: false })} className="text-xs font-semibold text-primary hover:underline">Undo</button>
+                    </div>
+                  ) : (
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      value={accForm.statementPassword}
+                      onChange={(e) => setAccForm({ ...accForm, statementPassword: e.target.value })}
+                      placeholder={accModal?.item?.hasStatementPassword ? 'Enter a new password' : 'e.g. your DOB as DDMMYYYY'}
+                    />
+                  )}
+                </div>
+              )}
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"

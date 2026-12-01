@@ -9,6 +9,8 @@ export const createAccountSchema = z.object({
   initialBalance: z.coerce.number().finite().optional().default(0),
   color: z.string().regex(/^#[0-9A-Fa-f]{6}$/, 'Invalid color hex').optional().default('#6366f1'),
   isDefault: z.boolean().optional().default(false),
+  // Write-only: a string saves/replaces the statement PDF password, null removes it
+  statementPassword: z.string().min(1).max(100).optional().nullable(),
 });
 
 export const updateAccountSchema = createAccountSchema.partial();

@@ -1,4 +1,20 @@
 import prisma from '../../db/prisma.js';
+import { sealSecret } from '../../utils/secret-box.js';
+
+function statementPasswordData(data) {
+  if (data.statementPassword === undefined) return {};
+  return { statementPasswordEncrypted: data.statementPassword ? sealSecret(data.statementPassword) : null };
+}
+
+/** Accounts never expose the password itself, only whether one is saved. */
+async function withPasswordFlags(userId, accounts) {
+  const withPassword = await prisma.account.findMany({
+    where: { userId, statementPasswordEncrypted: { not: null } },
+    select: { id: true },
+  });
+  const ids = new Set(withPassword.map((a) => a.id));
+  return accounts.map((a) => ({ ...a, hasStatementPassword: ids.has(a.id) }));
+}
 
 export const ACCOUNT_PUBLIC_SELECT = {
   id: true,
@@ -115,7 +131,8 @@ export async function getAccounts(userId) {
     if (row.type === 'to_receive') pendingReceiveMap[row.accountId] = row._sum.amount || 0;
   }
 
-  return accounts.map((acc) => {
+  const flagged = await withPasswordFlags(userId, accounts);
+  return flagged.map((acc) => {
     const totalIncome = incomeMap[acc.id] || 0;
     const totalExpense = expenseMap[acc.id] || 0;
     const transfersIn = inMap[acc.id] || 0;
@@ -168,6 +185,7 @@ export async function createAccount(userId, data) {
         color: data.color || '#6366f1',
         isDefault: shouldBeDefault,
         userId,
+        ...statementPasswordData(data),
       },
     });
   });
@@ -196,6 +214,7 @@ export async function updateAccount(userId, id, data) {
         ...(data.initialBalance !== undefined ? { initialBalance: data.initialBalance } : {}),
         ...(data.color !== undefined ? { color: data.color } : {}),
         ...(nextDefault !== undefined ? { isDefault: nextDefault } : {}),
+        ...statementPasswordData(data),
       },
     });
   });

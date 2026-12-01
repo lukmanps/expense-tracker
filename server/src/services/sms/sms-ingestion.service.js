@@ -196,6 +196,7 @@ export async function ingestSms({
   parsed: preParsed = null,
   externalId = null,
   statementId = null,
+  accountId = null,
   notes = null,
 }) {
   let parsed = preParsed || parseBankSms(message, sender);
@@ -236,7 +237,7 @@ export async function ingestSms({
 
       parsed = await markOwnAccountTransfer(tx, userId, parsed);
       const processingStatus = parsed.status === 'parsed' ? 'parsed' : 'pending_review';
-      const suggestedAccountId = await resolveAccountForSms(tx, userId, null, parsed.accountLast4);
+      const suggestedAccountId = await resolveAccountForSms(tx, userId, accountId, parsed.accountLast4);
       const suggestion = await suggestCategory(tx, userId, parsed);
 
       const smsEvent = await tx.smsEvent.create({

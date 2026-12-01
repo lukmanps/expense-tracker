@@ -59,6 +59,13 @@ export const importPdfSchema = z.object({
   fileName: z.string().trim().min(1).max(200).default('document.pdf'),
   data: z.string().min(1, 'PDF data is required').max(MAX_PDF_BASE64, 'PDF must be 10 MB or smaller'),
   password: z.string().max(100).optional().nullable(),
+  accountId: z.string().min(1).optional().nullable(),
+  // Remember the typed password on the statement's account
+  savePassword: z.boolean().optional().default(false),
+});
+
+export const updateStatementSchema = z.object({
+  accountId: z.string().min(1).nullable(),
 });
 
 export const bulkEventIdsSchema = z.object({

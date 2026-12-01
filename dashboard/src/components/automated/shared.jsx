@@ -297,9 +297,13 @@ function readAsBase64(file) {
   });
 }
 
-export function ImportPdfModal({ userId, onClose, onImported, onOpenStatement }) {
+export function ImportPdfModal({ userId, accounts = [], onClose, onImported, onOpenStatement }) {
   const [file, setFile] = useState(null);
   const [password, setPassword] = useState('');
+  const [accountId, setAccountId] = useState('auto');
+  const [savePassword, setSavePassword] = useState(true);
+  const statementAccounts = accounts.filter((a) => a.type !== 'cash' && a.type !== 'wallet');
+  const chosenAccount = accounts.find((a) => a.id === accountId);
   const [needsPassword, setNeedsPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -323,7 +327,13 @@ export function ImportPdfModal({ userId, onClose, onImported, onOpenStatement })
     setError('');
     try {
       const data = await readAsBase64(file);
-      const res = await adminService.importPdf(userId, { fileName: file.name, data, password: password || undefined });
+      const res = await adminService.importPdf(userId, {
+        fileName: file.name,
+        data,
+        password: password || undefined,
+        accountId: accountId === 'auto' ? undefined : accountId,
+        savePassword: Boolean(password) && savePassword,
+      });
       setResult(res.data);
       if (res.data.imported > 0) onImported();
     } catch (err) {
@@ -370,6 +380,27 @@ export function ImportPdfModal({ userId, onClose, onImported, onOpenStatement })
           )}
         </label>
 
+        {statementAccounts.length > 0 && (
+          <div className="space-y-1.5">
+            <label className="text-sm font-semibold text-gray-800">Account</label>
+            <Select value={accountId} onValueChange={setAccountId}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">Detect from the statement</SelectItem>
+                {statementAccounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    <span className="flex items-center gap-2">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: a.color || '#6366f1' }} />
+                      {a.name}{a.last4 ? ` ••${a.last4}` : ''}{a.hasStatementPassword ? ' 🔒' : ''}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-gray-400">Saved statement passwords are tried automatically, so a locked PDF usually opens without typing one.</p>
+          </div>
+        )}
+
         {(needsPassword || password) && (
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-800"><Lock size={14} /> PDF password</label>
@@ -381,7 +412,10 @@ export function ImportPdfModal({ userId, onClose, onImported, onOpenStatement })
               placeholder="Often your DOB (DDMMYYYY) or part of your name + DOB"
               autoFocus
             />
-            <p className="text-xs text-gray-400">Used once to open the file. It isn&apos;t stored.</p>
+            <label className="flex items-center gap-2 text-xs text-gray-600">
+              <input type="checkbox" checked={savePassword} onChange={(e) => setSavePassword(e.target.checked)} className="h-3.5 w-3.5 accent-primary" />
+              Remember this password for {chosenAccount ? chosenAccount.name : 'the statement\'s account'} (stored encrypted)
+            </label>
           </div>
         )}
         {!needsPassword && !password && file && (
@@ -398,6 +432,7 @@ export function ImportPdfModal({ userId, onClose, onImported, onOpenStatement })
 
         {result && (
           <div className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            {result.passwordSaved && <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold"><Lock size={12} /> Password saved. Future statements for this account will open automatically.</p>}
             {result.mode === 'statement' ? (
               <>
                 <p className="font-semibold">
@@ -480,7 +515,46 @@ export function StatementProgress({ statement }) {
   );
 }
 
-export function StatementsList({ statements, loading, onOpen, onDelete, onImport }) {
+function StatementCard({ statement: s, onOpen, onDelete }) {
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(s)}
+      onKeyDown={(e) => { if (e.key === 'Enter') onOpen(s); }}
+      className="group grid cursor-pointer items-center gap-4 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-gray-200 hover:shadow-md md:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto]"
+    >
+      <StatementTitle statement={s} />
+      <div>
+        <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">Money out</p>
+        <p className="text-sm font-bold tabular-nums text-rose-600">-{formatINR(s.totalDebit)}</p>
+      </div>
+      <div>
+        <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">Money in</p>
+        <p className="text-sm font-bold tabular-nums text-emerald-600">+{formatINR(s.totalCredit)}</p>
+      </div>
+      <StatementProgress statement={s} />
+      <div className="flex items-center justify-end gap-1">
+        <span className="mr-1 hidden text-[11px] text-gray-400 lg:inline">
+          {s.source === 'gmail_pdf' ? 'From Gmail' : 'Uploaded'} · {format(new Date(s.createdAt), 'd MMM')}
+        </span>
+        <button
+          onClick={(e) => { e.stopPropagation(); onDelete(s); }}
+          className="rounded-lg p-1.5 text-gray-300 hover:bg-red-50 hover:text-red-500"
+          title="Delete statement"
+        >
+          <Trash2 size={15} />
+        </button>
+        <ChevronRight size={18} className="text-gray-300 transition-transform group-hover:translate-x-0.5 group-hover:text-gray-500" />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Statements grouped under the account they belong to (in the user's account order), then unassigned ones.
+ */
+export function StatementsList({ statements, accounts = [], loading, onOpen, onDelete, onImport }) {
   if (loading && !statements) {
     return (
       <div className="space-y-3">
@@ -498,43 +572,41 @@ export function StatementsList({ statements, loading, onOpen, onDelete, onImport
       </div>
     );
   }
+
+  const groups = [];
+  for (const account of accounts) {
+    const items = statements.filter((s) => s.account?.id === account.id);
+    if (items.length) groups.push({ key: account.id, account, items });
+  }
+  const unassigned = statements.filter((s) => !s.account || !accounts.some((a) => a.id === s.account.id));
+  if (unassigned.length) groups.push({ key: 'none', account: null, items: unassigned });
+
   return (
-    <div className="space-y-3">
-      {statements.map((s) => (
-        <div
-          key={s.id}
-          role="button"
-          tabIndex={0}
-          onClick={() => onOpen(s)}
-          onKeyDown={(e) => { if (e.key === 'Enter') onOpen(s); }}
-          className="group grid cursor-pointer items-center gap-4 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-gray-200 hover:shadow-md md:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto]"
-        >
-          <StatementTitle statement={s} />
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">Money out</p>
-            <p className="text-sm font-bold tabular-nums text-rose-600">-{formatINR(s.totalDebit)}</p>
+    <div className="space-y-7">
+      {groups.map(({ key, account, items }) => (
+        <section key={key}>
+          <div className="mb-3 flex items-center gap-2">
+            {account ? (
+              <>
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: account.color || '#6366f1' }} />
+                <h2 className="text-sm font-bold text-gray-900">{account.name}</h2>
+                {account.last4 && <span className="font-mono text-xs text-gray-400">••{account.last4}</span>}
+                {account.hasStatementPassword && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold text-gray-500" title="A statement password is saved on this account">
+                    <Lock size={10} /> Password saved
+                  </span>
+                )}
+              </>
+            ) : (
+              <h2 className="text-sm font-bold text-gray-500">Not linked to an account</h2>
+            )}
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-500">{items.length}</span>
           </div>
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">Money in</p>
-            <p className="text-sm font-bold tabular-nums text-emerald-600">+{formatINR(s.totalCredit)}</p>
+          <div className="space-y-3">
+            {items.map((s) => <StatementCard key={s.id} statement={s} onOpen={onOpen} onDelete={onDelete} />)}
           </div>
-          <StatementProgress statement={s} />
-          <div className="flex items-center justify-end gap-1">
-            <span className="mr-1 hidden text-[11px] text-gray-400 lg:inline" title={s.source === 'gmail_pdf' ? 'Attached to an email' : 'Uploaded'}>
-              {s.source === 'gmail_pdf' ? 'From Gmail' : 'Uploaded'} · {format(new Date(s.createdAt), 'd MMM')}
-            </span>
-            <button
-              onClick={(e) => { e.stopPropagation(); onDelete(s); }}
-              className="rounded-lg p-1.5 text-gray-300 hover:bg-red-50 hover:text-red-500"
-              title="Delete statement"
-            >
-              <Trash2 size={15} />
-            </button>
-            <ChevronRight size={18} className="text-gray-300 transition-transform group-hover:translate-x-0.5 group-hover:text-gray-500" />
-          </div>
-        </div>
+        </section>
       ))}
     </div>
   );
 }
-

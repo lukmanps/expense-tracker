@@ -39,6 +39,7 @@ export default async function smsRoutes(fastify, opts = {}) {
   // PDF statements / invoices, sent as base64 JSON (bodyLimit covers a 10 MB file)
   fastify.post('/import-pdf', { preHandler: [fastify.authenticate], bodyLimit: 15 * 1024 * 1024 }, controller.importPdf);
   fastify.get('/statements', { preHandler: [fastify.authenticate] }, controller.listStatements);
+  fastify.patch('/statements/:id', { preHandler: [fastify.authenticate] }, controller.updateStatement);
   fastify.delete('/statements/:id', { preHandler: [fastify.authenticate] }, controller.deleteStatement);
   fastify.patch('/events/:id', { preHandler: [fastify.authenticate] }, controller.updateEvent);
   fastify.delete('/events/:id', { preHandler: [fastify.authenticate] }, controller.deleteEvent);

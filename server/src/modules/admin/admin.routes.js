@@ -77,6 +77,7 @@ export default async function adminRoutes(fastify) {
   fastify.post('/users/:userId/sms/events/:id/accept', adminController.acceptUserSmsEvent);
   fastify.post('/users/:userId/sms/import-pdf', { bodyLimit: 15 * 1024 * 1024 }, adminController.importUserPdf);
   fastify.get('/users/:userId/sms/statements', adminController.userStatements);
+  fastify.patch('/users/:userId/sms/statements/:id', adminController.updateUserStatement);
   fastify.delete('/users/:userId/sms/statements/:id', adminController.deleteUserStatement);
 
   // Per-user Gmail import

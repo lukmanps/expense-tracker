@@ -1166,6 +1166,7 @@ export default function AutomatedEntriesPage() {
       {showImportPdf && (
         <ImportPdfModal
           userId={selectedAccountId}
+          accounts={subAccounts}
           onClose={() => setShowImportPdf(false)}
           onImported={loadEvents}
           onOpenStatement={(id) => navigate(`/statements/${id}`)}

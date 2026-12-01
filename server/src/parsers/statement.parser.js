@@ -21,7 +21,11 @@ const DATE_PATTERNS = [
 
 const PAISE_RE = /(?<![\w.])(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}(?![\d])/;
 // A money column: Indian or plain grouping, optional paise. Bare 10+ digit runs are references, not money.
-const NUMBER_TOKEN = /^(?:₹|rs\.?|inr)?(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{1,9}(?:\.\d{1,2})?)$/i;
+const NUMBER_TOKEN = /^(?:₹|rs\.?|inr|c(?=\d))?(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{1,9}(?:\.\d{1,2})?)$/i;
+// A currency sign printed as its own token. Some statements use an icon font where ₹ comes out as "C".
+const CURRENCY_TOKEN = /^(?:₹|rs\.?|inr|c)$/i;
+// "| 21:19" time column right after the date (HDFC credit-card statements)
+const TIME_PREFIX = /^\|?\s*\d{1,2}:\d{2}(?::\d{2})?\b/;
 const OPENING_RE = /\b(opening balance|balance (?:b\/f|brought forward))\b/i;
 
 const SKIP_RE = /\b(opening balance|closing balance|balance (?:b\/f|c\/f|brought forward|carried forward)|total|minimum amount due|min\.? amount due|amount due|payment due|statement (?:date|period)|credit limit|available (?:credit|limit|balance)|previous balance|reward points?)\b/i;
@@ -53,15 +57,28 @@ const toNumber = (s) => parseFloat(String(s).replace(/,/g, ''));
  * numbers ([500, 0, 55435.75]) plus a Cr/Dr marker.
  */
 function splitTrailingNumbers(rest) {
-  const tokens = rest.trim().split(/\s+/);
+  const tokens = rest.trim().split(/\s+/).filter(Boolean);
+  // Icon-font glyphs at the end of a row come out as single stray characters ("l", "|")
+  while (tokens.length && /^[^\d₹]$/.test(tokens[tokens.length - 1]) && !CURRENCY_TOKEN.test(tokens[tokens.length - 1])) tokens.pop();
   let crdr = '';
   if (/^(cr|dr)\.?$/i.test(tokens[tokens.length - 1] || '')) crdr = tokens.pop().slice(0, 2).toLowerCase();
   const numbers = [];
   while (tokens.length && numbers.length < 4) {
-    const m = tokens[tokens.length - 1].match(NUMBER_TOKEN);
-    if (!m) break;
-    numbers.unshift(toNumber(m[1]));
+    const token = tokens[tokens.length - 1];
+    const m = token.match(NUMBER_TOKEN);
+    if (m) {
+      numbers.unshift(toNumber(m[1]));
+      tokens.pop();
+    } else if (numbers.length && CURRENCY_TOKEN.test(token)) {
+      tokens.pop(); // "C 300.00" / "₹ 300.00"
+    } else {
+      break;
+    }
+  }
+  // "+ C 7,392.00": a leading plus marks money coming in (card payments, refunds)
+  if (numbers.length && tokens[tokens.length - 1] === '+') {
     tokens.pop();
+    crdr = 'cr';
   }
   // Federal-style "TFR S14397765" (transaction type + id) is noise at the end of the narration
   const description = tokens.join(' ').replace(/\s+TFR(?:\s+S\d+)?$/i, '').trim();
@@ -103,17 +120,20 @@ export function parseStatementLines(lines) {
     }
 
     // Skip an optional value-date column right after the transaction date
-    let rest = dated.rest.trim();
+    let rest = dated.rest.trim().replace(TIME_PREFIX, '').trim();
     const second = parseDate(rest);
-    if (second) rest = second.rest.trim();
+    if (second) rest = second.rest.trim().replace(TIME_PREFIX, '').trim();
     if (!PAISE_RE.test(rest)) continue;
 
-    const { description, numbers, crdr } = splitTrailingNumbers(rest);
-    if (OPENING_RE.test(description)) {
+    const split = splitTrailingNumbers(rest);
+    const { numbers, crdr } = split;
+    if (OPENING_RE.test(split.description)) {
       openingBalance = numbers.at(-1) ?? openingBalance;
       continue;
     }
-    if (!numbers.length || !description || SKIP_RE.test(description)) continue;
+    if (!numbers.length || SKIP_RE.test(split.description)) continue;
+    // Some rows (fees, interest) print only a date and an amount; keep them rather than lose the money
+    const description = split.description || 'No description on statement';
     candidates.push({ date: dated.date, description, numbers, crdr, raw: raw.trim() });
   }
 
