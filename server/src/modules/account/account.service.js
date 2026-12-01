@@ -4,6 +4,7 @@ export const ACCOUNT_PUBLIC_SELECT = {
   id: true,
   name: true,
   type: true,
+  last4: true,
   initialBalance: true,
   color: true,
   isDefault: true,

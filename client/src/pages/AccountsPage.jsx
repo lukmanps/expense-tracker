@@ -39,6 +39,7 @@ export default function AccountsPage() {
   const [form, setForm] = useState({
     name: '',
     type: 'bank',
+    last4: '',
     initialBalance: '0',
     color: '#6366f1',
     isDefault: false,
@@ -55,6 +56,7 @@ export default function AccountsPage() {
     setForm({
       name: '',
       type: 'bank',
+      last4: '',
       initialBalance: '0',
       color: PRESET_COLORS[accounts.length % PRESET_COLORS.length],
       isDefault: accounts.length === 0,
@@ -67,6 +69,7 @@ export default function AccountsPage() {
     setForm({
       name: acc.name,
       type: acc.type || 'cash',
+      last4: acc.last4 || '',
       initialBalance: String(acc.initialBalance ?? 0),
       color: acc.color || '#6366f1',
       isDefault: Boolean(acc.isDefault),
@@ -80,11 +83,17 @@ export default function AccountsPage() {
       toast.error('Account name is required');
       return;
     }
+    const cleanLast4 = form.last4.trim();
+    if (cleanLast4 && !/^\d{4}$/.test(cleanLast4)) {
+      toast.error('Last 4 digits must be exactly 4 numbers');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
         name: form.name.trim(),
         type: form.type,
+        last4: cleanLast4 || null,
         initialBalance: parseFloat(form.initialBalance) || 0,
         color: form.color,
         isDefault: form.isDefault,
@@ -194,7 +203,10 @@ export default function AccountsPage() {
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-text-muted capitalize mt-0.5">{acc.type || 'cash'}</p>
+                    <p className="text-[11px] text-text-muted capitalize mt-0.5">
+                      {acc.type || 'cash'}
+                      {acc.last4 && <span className="font-mono normal-case"> ••{acc.last4}</span>}
+                    </p>
                   </div>
                 </div>
 
@@ -286,6 +298,18 @@ export default function AccountsPage() {
                     );
                   })}
                 </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-text-muted block mb-1.5">Last 4 Digits of Account No. (optional)</label>
+                <input
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={form.last4}
+                  onChange={(e) => setForm({ ...form, last4: e.target.value.replace(/\D/g, '') })}
+                  placeholder="e.g. 3454"
+                  className="w-full px-4 py-3 bg-surface-alt border border-border/30 rounded-xl text-sm text-text font-mono outline-none focus:border-primary"
+                />
               </div>
 
               <div>

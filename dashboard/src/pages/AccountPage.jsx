@@ -285,6 +285,7 @@ export default function AccountPage() {
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: acc.color || '#6366f1' }} />
                     <span className="text-sm font-bold text-gray-800 truncate">{acc.name}</span>
+                    {acc.last4 && <span className="text-xs font-mono text-gray-400 shrink-0">••{acc.last4}</span>}
                   </div>
                   <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <button

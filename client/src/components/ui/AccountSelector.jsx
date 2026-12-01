@@ -43,6 +43,7 @@ export default function AccountSelector({ className = '', showManage = true }) {
               style={{ backgroundColor: active ? '#111827' : acc.color || '#6366f1' }}
             />
             <span>{acc.name}</span>
+            {acc.last4 && <span className="font-mono font-semibold opacity-70">••{acc.last4}</span>}
           </button>
         );
       })}
