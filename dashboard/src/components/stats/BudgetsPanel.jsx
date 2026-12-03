@@ -163,8 +163,8 @@ export default function BudgetsPanel({ userId, month, reloadKey, onDrill }) {
           <p className="max-w-sm text-xs text-gray-500">Set a monthly limit for a category to see how much is left and get warned before you overspend.</p>
         </div>
       ) : (
-        <div className="space-y-5">
-          <div className="rounded-2xl bg-gray-50 p-4">
+        <div className="space-y-4">
+          <div className="rounded-xl bg-gray-50 px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="text-sm text-gray-600">
                 <span className="text-lg font-bold tabular-nums text-gray-900">{wholeINR(data.totalSpent)}</span> of {wholeINR(data.totalBudget)} budgeted
@@ -186,7 +186,7 @@ export default function BudgetsPanel({ userId, month, reloadKey, onDrill }) {
             )}
           </div>
 
-          <ul className="grid gap-x-8 gap-y-4 md:grid-cols-2">
+          <ul className="grid gap-x-8 gap-y-3 md:grid-cols-2 xl:grid-cols-3">
             {items.map((b) => {
               const status = budgetStatus(b.spent, b.amount, data.monthProgress);
               const S = STATUS[status];

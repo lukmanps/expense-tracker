@@ -30,6 +30,7 @@ export default async function adminRoutes(fastify) {
   // Per-user stats
   fastify.get('/users/:userId/stats/monthly', adminController.userMonthly);
   fastify.get('/users/:userId/stats/categories', adminController.userCategories);
+  fastify.get('/users/:userId/stats/category-monthly', adminController.userCategoryMonthly);
   fastify.get('/users/:userId/stats/recent', adminController.userRecent);
   fastify.get('/users/:userId/stats/top-expenses', adminController.userTopExpenses);
   fastify.get('/users/:userId/stats/weekly', adminController.userWeekly);

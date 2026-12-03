@@ -1,6 +1,7 @@
 import { importPdf } from '../../services/pdf/pdf-import.service.js';
 import { assignStatementAccount, deleteStatement, listStatements } from '../../services/pdf/statement.service.js';
 import { getInsights } from '../stats/stats-insights.service.js';
+import { getCategoryMonthly } from '../stats/stats.service.js';
 import * as adminService from './admin.service.js';
 import prisma from '../../db/prisma.js';
 import { z } from 'zod';
@@ -167,6 +168,12 @@ export async function userTransfers(request, reply) {
 export async function userMonthly(request, reply) {
   const { months, accountId } = numMonthsQuery.parse(request.query);
   const data = await adminService.getMonthlySummary(request.params.userId, months, accountId);
+  return reply.send(data);
+}
+
+export async function userCategoryMonthly(request, reply) {
+  const { months, accountId } = request.query;
+  const data = await getCategoryMonthly(request.params.userId, months, accountId);
   return reply.send(data);
 }
 

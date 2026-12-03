@@ -87,6 +87,12 @@ export const adminService = {
     const res = await api.get('/stats/monthly', { months, accountId: cleanAccountId(accountId) });
     return res.data || [];
   },
+  userCategoryMonthly: async (userId, months, accountId) => {
+    const query = { months, accountId: cleanAccountId(accountId) };
+    if (isAdminMode()) return api.get(`/admin/users/${userId}/stats/category-monthly`, query);
+    const res = await api.get('/stats/category-monthly', query);
+    return res.data;
+  },
   userCategoryBreakdown: async (userId, month, startDate, endDate, accountId) => {
     if (isAdminMode()) {
       return api.get(`/admin/users/${userId}/stats/categories`, { month, startDate, endDate, accountId: cleanAccountId(accountId) });

@@ -245,6 +245,58 @@ export async function getMonthlySummary(userId, numMonths = 6, accountId) {
   return months;
 }
 
+/**
+ * Spending per expense category for each of the last `numMonths` months (current month included),
+ * so a single category can be charted month by month. Categories are ordered by total spent.
+ */
+export async function getCategoryMonthly(userId, numMonths = 12, accountId) {
+  const accId = normalizeAccountId(accountId);
+  const accWhere = accId ? { accountId: accId } : {};
+  const now = zonedParts();
+  const count = Math.min(Math.max(parseInt(numMonths) || 12, 1), 24);
+  const start = startOfMonth(now.year, now.month - count);
+  const end = endOfMonth(now.year, now.month - 1);
+
+  const expenses = await prisma.expense.findMany({
+    where: { userId, ...accWhere, date: { gte: start, lte: end } },
+    select: { date: true, amount: true, categoryId: true },
+  });
+
+  const months = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.year, now.month - 1 - i, 1));
+    months.push({
+      key: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`,
+      month: MONTHS_SHORT[d.getUTCMonth()],
+      year: d.getUTCFullYear(),
+    });
+  }
+  const monthIndex = Object.fromEntries(months.map((m, i) => [m.key, i]));
+
+  const byCategory = {};
+  for (const e of expenses) {
+    const idx = monthIndex[monthKey(e.date)];
+    if (idx === undefined) continue;
+    const values = (byCategory[e.categoryId] ||= Array(count).fill(0));
+    values[idx] += e.amount;
+  }
+
+  const categories = await prisma.category.findMany({
+    where: { id: { in: Object.keys(byCategory) } },
+    select: { id: true, name: true, icon: true, color: true },
+  });
+
+  return {
+    months,
+    categories: categories
+      .map((c) => {
+        const values = byCategory[c.id];
+        return { categoryId: c.id, name: c.name, icon: c.icon, color: c.color, values, total: values.reduce((a, v) => a + v, 0) };
+      })
+      .sort((a, b) => b.total - a.total),
+  };
+}
+
 async function weeksOfMonth(userId, accountId, year, month0) {
   const accId = normalizeAccountId(accountId);
   const accWhere = accId ? { accountId: accId } : {};

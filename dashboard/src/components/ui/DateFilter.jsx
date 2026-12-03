@@ -57,7 +57,7 @@ export function buildFilter(mode, data) {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function DateFilter({ filter, onChange }) {
+export default function DateFilter({ filter, onChange, variant = 'card' }) {
   const [showMonthList, setShowMonthList] = useState(false);
   const allMonths = getPresets();
 
@@ -78,17 +78,24 @@ export default function DateFilter({ filter, onChange }) {
   }
 
   const activeLabel = filter?.label || 'This Month';
+  // 'inline': no card, no "Period" label, small soft chips — for pages that already have a section header
+  const inline = variant === 'inline';
+  const chip = (active) => inline
+    ? cn('rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+      active ? 'border-[#DCD6F7] bg-[#EEEBFC] text-[#5E54A8]' : 'border-gray-200 bg-white text-gray-500 hover:border-gray-300 hover:text-gray-800')
+    : cn('px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border',
+      active ? 'bg-primary text-white border-primary shadow-sm' : 'bg-gray-50 text-gray-500 border-gray-200 hover:border-primary/40 hover:text-primary');
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-4 py-3 flex flex-wrap items-center gap-3">
+    <div className={inline ? 'flex flex-wrap items-center gap-2' : 'bg-white rounded-2xl border border-gray-100 shadow-sm px-4 py-3 flex flex-wrap items-center gap-3'}>
       {/* Left label */}
-      <div className="flex items-center gap-2 text-gray-500 shrink-0">
+      <div className={cn('flex items-center gap-2 text-gray-500 shrink-0', inline && 'hidden')}>
         <CalendarDays size={15} className="text-primary" />
         <span className="text-xs font-semibold uppercase tracking-wide text-gray-400">Period</span>
       </div>
 
       {/* Quick-pick chips */}
-      <div className="flex items-center gap-1.5 flex-wrap">
+      <div className={cn('flex items-center flex-wrap', inline ? 'gap-1' : 'gap-1.5')}>
         {QUICK_PICKS.map((pick) => {
           const isActive =
             filter?.mode === 'quick' && filter?.month === pick.value;
@@ -96,12 +103,7 @@ export default function DateFilter({ filter, onChange }) {
             <button
               key={pick.value}
               onClick={() => selectQuick(pick)}
-              className={cn(
-                'px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border',
-                isActive
-                  ? 'bg-primary text-white border-primary shadow-sm'
-                  : 'bg-gray-50 text-gray-500 border-gray-200 hover:border-primary/40 hover:text-primary'
-              )}
+              className={chip(isActive)}
             >
               {pick.label}
             </button>
@@ -112,12 +114,7 @@ export default function DateFilter({ filter, onChange }) {
         <div className="relative">
           <button
             onClick={() => setShowMonthList((v) => !v)}
-            className={cn(
-              'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border',
-              filter?.mode === 'month'
-                ? 'bg-primary text-white border-primary shadow-sm'
-                : 'bg-gray-50 text-gray-500 border-gray-200 hover:border-primary/40 hover:text-primary'
-            )}
+            className={cn(chip(filter?.mode === 'month'), 'flex items-center gap-1.5')}
           >
             {filter?.mode === 'month' ? filter.label : 'Pick Month'}
             <ChevronDown
@@ -152,7 +149,7 @@ export default function DateFilter({ filter, onChange }) {
 
       {/* Ant Design RangePicker */}
       <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold text-gray-400 hidden sm:block">Custom Range</span>
+        {!inline && <span className="text-xs font-semibold text-gray-400 hidden sm:block">Custom Range</span>}
         <RangePicker
           size="small"
           format="MMM D, YYYY"
@@ -179,7 +176,7 @@ export default function DateFilter({ filter, onChange }) {
       </div>
 
       {/* Active label badge */}
-      {filter?.mode === 'range' && (
+      {filter?.mode === 'range' && !inline && (
         <div className="ml-auto flex items-center gap-1.5">
           <span className="text-xs font-semibold text-primary bg-primary/10 px-2.5 py-1 rounded-full">
             {activeLabel}

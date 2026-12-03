@@ -7,7 +7,7 @@ import {
 import { ArrowDownLeft, ArrowUpRight, CalendarClock, Gauge } from 'lucide-react';
 import { formatINR } from '../ui/AmountDisplay.jsx';
 import { cn } from '@/lib/utils';
-import { ACCENT, AXIS_TICK, EmptyState, EXPENSE, GRID, INCOME, LegendDot, Panel, Skeleton, compactINR, wholeINR } from './shared.jsx';
+import { ACCENT, AXIS_TICK, EmptyState, GRID, LegendDot, Panel, Skeleton, compactINR, wholeINR } from './shared.jsx';
 
 // Sequential single-hue ramp (light → dark) for the heatmap; index 0 = no spending
 const HEAT = ['#F1F5F9', '#E0E7FF', '#C7D2FE', '#A5B4FC', '#818CF8', '#4F46E5'];
@@ -47,7 +47,7 @@ function SimpleTooltip({ active, payload, label, labelFormatter }) {
 
 // --- Spending pace: running total this month vs last month, with month-end projection ---
 
-export function PacePanel({ insights, loading }) {
+export function PacePanel({ insights, loading, className }) {
   const cumulative = insights?.cumulative;
   const forecast = insights?.forecast;
 
@@ -73,6 +73,7 @@ export function PacePanel({ insights, loading }) {
 
   return (
     <Panel
+      className={className}
       title="Spending pace"
       subtitle={cumulative ? `Running total, ${cumulative.currentLabel} vs ${cumulative.previousLabel}` : 'Running total vs last month'}
       action={cumulative && (
@@ -84,14 +85,14 @@ export function PacePanel({ insights, loading }) {
       )}
     >
       {loading ? (
-        <Skeleton className="h-[260px]" />
+        <Skeleton className="h-[240px]" />
       ) : !cumulative ? (
         <EmptyState>Pick a single month to compare spending pace</EmptyState>
       ) : (
         <>
-          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
             {delta && (
-              <div className="rounded-2xl bg-gray-50 p-3">
+              <div className="rounded-xl bg-gray-50 px-3 py-2">
                 <p className="text-[11px] font-medium text-gray-500">vs last month, day {delta.day}</p>
                 <p className={cn('mt-1 text-base font-bold tabular-nums', delta.diff > 0 ? 'text-rose-600' : 'text-emerald-600')}>
                   {delta.diff > 0 ? '+' : '-'}{wholeINR(delta.diff)}
@@ -100,18 +101,18 @@ export function PacePanel({ insights, loading }) {
             )}
             {forecast && (
               <>
-                <div className="rounded-2xl bg-indigo-50 p-3">
+                <div className="rounded-xl bg-indigo-50 px-3 py-2">
                   <p className="flex items-center gap-1 text-[11px] font-medium text-indigo-600"><Gauge size={12} /> Projected month-end</p>
                   <p className="mt-1 text-base font-bold tabular-nums text-indigo-900">{wholeINR(forecast.projected)}</p>
                 </div>
-                <div className="rounded-2xl bg-gray-50 p-3">
+                <div className="rounded-xl bg-gray-50 px-3 py-2">
                   <p className="text-[11px] font-medium text-gray-500">Last month total</p>
                   <p className="mt-1 text-base font-bold tabular-nums text-gray-900">{wholeINR(forecast.lastMonthTotal)}</p>
                 </div>
               </>
             )}
           </div>
-          <div className="h-[220px]">
+          <div className="h-[180px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={points} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke={GRID} />
@@ -134,19 +135,19 @@ export function PacePanel({ insights, loading }) {
 
 // --- Weekday pattern ---
 
-export function WeekdayPanel({ insights, loading }) {
+export function WeekdayPanel({ insights, loading, className }) {
   const weekdays = insights?.weekdays || [];
   const max = Math.max(0, ...weekdays.map((w) => w.average));
   const top = weekdays.find((w) => w.average === max && max > 0);
 
   return (
-    <Panel title="Spending by weekday" subtitle={top ? `You spend the most on ${top.day}s` : 'Average spend per weekday'}>
+    <Panel className={className} title="Spending by weekday" subtitle={top ? `You spend the most on ${top.day}s` : 'Average spend per weekday'}>
       {loading ? (
-        <Skeleton className="h-[260px]" />
+        <Skeleton className="h-[220px]" />
       ) : !top ? (
         <EmptyState>No spending in this period</EmptyState>
       ) : (
-        <div className="h-[260px]">
+        <div className="h-[240px]">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={weekdays} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
               <CartesianGrid vertical={false} stroke={GRID} />
@@ -181,10 +182,10 @@ function MonthCalendar({ days, thresholds, onDayClick }) {
   const cells = [...Array(lead).fill(null), ...days];
   return (
     <div>
-      <div className="mb-2 grid grid-cols-7 gap-1.5 text-center text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+      <div className="mb-1.5 grid grid-cols-7 gap-1 text-center text-[10px] font-semibold uppercase tracking-wider text-gray-400">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <span key={d}>{d}</span>)}
       </div>
-      <div className="grid grid-cols-7 gap-1.5">
+      <div className="grid grid-cols-7 gap-1">
         {cells.map((d, i) => d ? (
           <button
             key={d.date}
@@ -192,7 +193,7 @@ function MonthCalendar({ days, thresholds, onDayClick }) {
             onClick={() => onDayClick?.(d.date)}
             title={`${format(new Date(`${d.date}T00:00:00`), 'EEE d MMM')}: ${formatINR(d.amount)}`}
             className={cn(
-              'flex h-12 flex-col items-start justify-between rounded-lg p-1.5 sm:h-14 text-left transition-transform hover:scale-[1.04] hover:ring-2 hover:ring-indigo-300 disabled:cursor-default disabled:opacity-40 disabled:hover:scale-100 disabled:hover:ring-0'
+              'flex h-10 flex-col items-start justify-between rounded-md p-1 sm:h-11 text-left transition-transform hover:scale-[1.04] hover:ring-2 hover:ring-indigo-300 disabled:cursor-default disabled:opacity-40 disabled:hover:scale-100 disabled:hover:ring-0'
             )}
             style={{ backgroundColor: HEAT[heatLevel(d.amount, thresholds)] }}
           >
@@ -248,7 +249,7 @@ function YearGrid({ days, thresholds, onDayClick }) {
   );
 }
 
-export function HeatmapPanel({ insights, loading, onDayClick }) {
+export function HeatmapPanel({ insights, loading, onDayClick, className }) {
   const days = insights?.daily || [];
   const thresholds = useMemo(() => quantiles(days.map((d) => d.amount)), [days]);
   const isMonth = insights?.period?.kind === 'month';
@@ -258,6 +259,7 @@ export function HeatmapPanel({ insights, loading, onDayClick }) {
 
   return (
     <Panel
+      className={className}
       title="Daily spending"
       subtitle={elapsed ? `Spent on ${spendDays} of ${elapsed} days${busiest ? ` · busiest ${format(new Date(`${busiest.date}T00:00:00`), 'd MMM')} (${wholeINR(busiest.amount)})` : ''}` : 'Spending per day'}
       action={(
@@ -281,64 +283,13 @@ export function HeatmapPanel({ insights, loading, onDayClick }) {
   );
 }
 
-// --- Accounts comparison ---
-
-export function AccountsPanel({ insights, loading }) {
-  const accounts = insights?.accounts || [];
-  const max = Math.max(1, ...accounts.flatMap((a) => [a.spent, a.income]));
-  return (
-    <Panel
-      title="By account"
-      subtitle="Money in and out of each account"
-      action={accounts.length > 0 && (
-        <div className="flex items-center gap-3 text-[11px] font-medium text-gray-600">
-          <LegendDot color={INCOME}>In</LegendDot>
-          <LegendDot color={EXPENSE}>Out</LegendDot>
-        </div>
-      )}
-    >
-      {loading ? (
-        <Skeleton className="h-[200px]" />
-      ) : !accounts.length ? (
-        <EmptyState>No account activity in this period</EmptyState>
-      ) : (
-        <ul className="space-y-4">
-          {accounts.map((a) => (
-            <li key={a.id}>
-              <div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: a.color }} />
-                  <span className="truncate font-medium text-gray-800">{a.name}</span>
-                  {a.last4 && <span className="font-mono text-[11px] text-gray-400">••{a.last4}</span>}
-                </span>
-                <span className={cn('shrink-0 text-xs font-semibold tabular-nums', a.income - a.spent >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                  {a.income - a.spent >= 0 ? '+' : '-'}{wholeINR(a.income - a.spent)}
-                </span>
-              </div>
-              <div className="space-y-1">
-                {[['income', INCOME], ['spent', EXPENSE]].map(([key, color]) => (
-                  <div key={key} className="flex items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100">
-                      <div className="h-full rounded-full" style={{ width: `${(a[key] / max) * 100}%`, backgroundColor: color }} />
-                    </div>
-                    <span className="w-20 shrink-0 text-right text-[11px] tabular-nums text-gray-500">{wholeINR(a[key])}</span>
-                  </div>
-                ))}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
 // --- Pending to-pay / to-receive ---
 
-export function PendingPanel({ insights, loading }) {
+export function PendingPanel({ insights, loading, className }) {
   const pending = insights?.pending;
   return (
     <Panel
+      className={className}
       title="Upcoming"
       subtitle="Pending payments and money owed to you"
       action={(
@@ -346,17 +297,17 @@ export function PendingPanel({ insights, loading }) {
       )}
     >
       {loading || !pending ? (
-        <Skeleton className="h-[200px]" />
+        <Skeleton className="h-[160px]" />
       ) : (
         <>
-          <div className="mb-4 grid grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-rose-50/70 p-3">
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-rose-50/70 px-3 py-2">
               <p className="flex items-center gap-1 text-[11px] font-medium text-rose-600"><ArrowUpRight size={12} /> To pay</p>
-              <p className="mt-1 text-lg font-bold tabular-nums text-gray-900">{wholeINR(pending.toPay)}</p>
+              <p className="mt-0.5 text-base font-bold tabular-nums text-gray-900">{wholeINR(pending.toPay)}</p>
             </div>
-            <div className="rounded-2xl bg-emerald-50/70 p-3">
+            <div className="rounded-xl bg-emerald-50/70 px-3 py-2">
               <p className="flex items-center gap-1 text-[11px] font-medium text-emerald-600"><ArrowDownLeft size={12} /> To receive</p>
-              <p className="mt-1 text-lg font-bold tabular-nums text-gray-900">{wholeINR(pending.toReceive)}</p>
+              <p className="mt-0.5 text-base font-bold tabular-nums text-gray-900">{wholeINR(pending.toReceive)}</p>
             </div>
           </div>
           {pending.overdueCount > 0 && (
@@ -369,7 +320,7 @@ export function PendingPanel({ insights, loading }) {
           ) : (
             <ul className="divide-y divide-gray-100">
               {pending.upcoming.map((t) => (
-                <li key={t.id} className="flex items-center gap-3 py-2.5">
+                <li key={t.id} className="flex items-center gap-3 py-2">
                   <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full', t.type === 'to_pay' ? 'bg-rose-50 text-rose-500' : 'bg-emerald-50 text-emerald-500')}>
                     {t.type === 'to_pay' ? <ArrowUpRight size={14} /> : <ArrowDownLeft size={14} />}
                   </span>

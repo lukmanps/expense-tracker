@@ -10,6 +10,7 @@ export default async function statsRoutes(fastify) {
   fastify.get('/monthly-weekly', statsController.monthlyWeekly);
   fastify.get('/last-month-weekly', statsController.lastMonthWeekly);
   fastify.get('/categories', statsController.categoryBreakdown);
+  fastify.get('/category-monthly', statsController.categoryMonthly);
   fastify.get('/recent', statsController.recentActivity);
   fastify.get('/top-expenses', statsController.topExpenses);
   fastify.get('/insights', statsController.insights);

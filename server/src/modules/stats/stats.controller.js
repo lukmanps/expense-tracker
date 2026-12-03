@@ -26,6 +26,12 @@ export async function monthly(request, reply) {
   return reply.send({ data });
 }
 
+export async function categoryMonthly(request, reply) {
+  const { months, accountId } = request.query;
+  const data = await statsService.getCategoryMonthly(request.user.id, months, accountId);
+  return reply.send({ data });
+}
+
 export async function monthlyWeekly(request, reply) {
   const { month, accountId } = request.query;
   const data = await statsService.getMonthWeekly(request.user.id, month, accountId);
