@@ -142,20 +142,26 @@ export async function getDashboardSummary(userId, month, startDate, endDate, acc
   const totalAllExpense = allExpense._sum.amount || 0;
   const transfersIn = allTransfersIn._sum.amount || 0;
   const transfersOut = allTransfersOut._sum.amount || 0;
-  const mIncome = monthIncome._sum.amount || 0;
-  const mExpense = monthExpense._sum.amount || 0;
+  const mTransfersIn = monthTransfersIn._sum.amount || 0;
+  const mTransfersOut = monthTransfersOut._sum.amount || 0;
+  // For a single account, money moved in counts as its income and money moved out as its expense.
+  // Transfer sums are 0 for the combined view, where they would cancel out anyway.
+  const mIncome = (monthIncome._sum.amount || 0) + mTransfersIn;
+  const mExpense = (monthExpense._sum.amount || 0) + mTransfersOut;
+  const totalIncome = totalAllIncome + transfersIn;
+  const totalExpense = totalAllExpense + transfersOut;
 
   return {
     initialBalance,
-    totalIncome: totalAllIncome,
-    totalExpense: totalAllExpense,
+    totalIncome,
+    totalExpense,
     transfersIn,
     transfersOut,
-    balance: initialBalance + totalAllIncome - totalAllExpense + transfersIn - transfersOut,
+    balance: initialBalance + totalIncome - totalExpense,
     monthIncome: mIncome,
     monthExpense: mExpense,
-    monthTransfersIn: monthTransfersIn._sum.amount || 0,
-    monthTransfersOut: monthTransfersOut._sum.amount || 0,
+    monthTransfersIn: mTransfersIn,
+    monthTransfersOut: mTransfersOut,
     monthBalance: mIncome - mExpense,
     pendingToReceive: pendingToReceive._sum.amount || 0,
     pendingToPay: pendingToPay._sum.amount || 0,
@@ -218,17 +224,21 @@ export async function getMonthlySummary(userId, numMonths = 6, accountId) {
   const end = endOfMonth(now.year, now.month - 1);
   const where = { userId, ...accWhere, date: { gte: start, lte: end } };
 
-  const [incomes, expenses] = await Promise.all([
+  const transferWhere = (side) => ({ userId, [side]: accId, date: { gte: start, lte: end } });
+  const [incomes, expenses, transfersIn, transfersOut] = await Promise.all([
     prisma.income.findMany({ where, select: { date: true, amount: true } }),
     prisma.expense.findMany({ where, select: { date: true, amount: true } }),
+    // Transfers only count toward a single account's income/expense (see getDashboardSummary)
+    accId ? prisma.transfer.findMany({ where: transferWhere('toAccountId'), select: { date: true, amount: true } }) : [],
+    accId ? prisma.transfer.findMany({ where: transferWhere('fromAccountId'), select: { date: true, amount: true } }) : [],
   ]);
   const bucket = (rows) => rows.reduce((acc, r) => {
     const key = monthKey(r.date);
     acc[key] = (acc[key] || 0) + r.amount;
     return acc;
   }, {});
-  const incomeBy = bucket(incomes);
-  const expenseBy = bucket(expenses);
+  const incomeBy = bucket([...incomes, ...transfersIn]);
+  const expenseBy = bucket([...expenses, ...transfersOut]);
 
   const months = [];
   for (let i = count - 1; i >= 0; i--) {

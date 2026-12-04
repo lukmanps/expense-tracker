@@ -121,6 +121,9 @@ function AccountCard({ acc, active, onSelect, onEdit, onDelete }) {
             {acc.type || 'cash'}{acc.last4 ? ` · ••${acc.last4}` : ''}
           </p>
         </div>
+        <span className={cn('shrink-0 text-[13px] font-semibold tabular-nums', (acc.balance ?? 0) < 0 ? 'text-rose-600' : 'text-gray-900')}>
+          {signedINR(acc.balance ?? 0)}
+        </span>
         <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100" onClick={(e) => e.stopPropagation()}>
           <button onClick={onEdit} className="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-800" title="Edit account"><Pencil size={12} /></button>
           {onDelete && (
@@ -387,10 +390,12 @@ export default function AccountPage() {
               {selectedSub ? selectedSub.name : 'All accounts'}
             </Stat>
             <Stat label="Income" dot={P_INCOME} value={formatINR(summary?.monthIncome || 0)}>
-              {periodLabel}
+              {summary?.monthTransfersIn > 0 ? `incl. ${formatINR(summary.monthTransfersIn)} transfers in` : periodLabel}
             </Stat>
             <Stat label="Expenses" dot={P_EXPENSE} value={formatINR(summary?.monthExpense || 0)}>
-              {spentPct != null ? `${spentPct.toFixed(0)}% of income` : periodLabel}
+              {summary?.monthTransfersOut > 0
+                ? `incl. ${formatINR(summary.monthTransfersOut)} transfers out`
+                : spentPct != null ? `${spentPct.toFixed(0)}% of income` : periodLabel}
             </Stat>
             <Stat label="Pending" dot="#F3C79B" value={formatINR((summary?.pendingToPay || 0) + (summary?.pendingToReceive || 0))}>
               Pay {formatINR(summary?.pendingToPay || 0)} · Get {formatINR(summary?.pendingToReceive || 0)}

@@ -189,7 +189,9 @@ export default function OverviewPage() {
         <StatCard
           label={`Income · ${filter.label}`}
           value={formatINR(monthIncome)}
-          sub={`All time: ${formatINR(summary?.totalIncome ?? selectedAccount.totalIncome ?? 0)}`}
+          sub={summary?.monthTransfersIn > 0
+            ? `incl. ${formatINR(summary.monthTransfersIn)} transfers in`
+            : `All time: ${formatINR(summary?.totalIncome ?? selectedAccount.totalIncome ?? 0)}`}
           icon={TrendingUp}
           iconBg="bg-emerald-50"
           iconColor="text-emerald-500"
@@ -198,7 +200,9 @@ export default function OverviewPage() {
         <StatCard
           label={`Expenses · ${filter.label}`}
           value={formatINR(monthExpense)}
-          sub={`All time: ${formatINR(summary?.totalExpense ?? selectedAccount.totalExpense ?? 0)}`}
+          sub={summary?.monthTransfersOut > 0
+            ? `incl. ${formatINR(summary.monthTransfersOut)} transfers out`
+            : `All time: ${formatINR(summary?.totalExpense ?? selectedAccount.totalExpense ?? 0)}`}
           icon={TrendingDown}
           iconBg="bg-red-50"
           iconColor="text-red-500"
